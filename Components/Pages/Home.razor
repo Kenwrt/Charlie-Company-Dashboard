@@ -11,6 +11,7 @@
 @inject IDbContextFactory<ApplicationDbContext> DbContextFactory
 @inject DashboardNotificationService Notifications
 @inject OperationAccessService OperationAccess
+@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject ILogger<Home> Logger
 
 <PageTitle>@currentSnapshot.EntityName Dashboard</PageTitle>
@@ -18,7 +19,7 @@
 <section class="dashboard-shell">
     <div class="dashboard-header">
         <div>
-            <p class="eyebrow">@(IsEntityView ? "Local service entity" : isAdministrator ? "Venture group dashboard" : "Local operator dashboard")</p>
+            <p class="eyebrow">@(IsEntityView ? "Local service entity" : isAdministrator ? "Venture group dashboard" : isOperationsManager ? "Operations manager dashboard" : "Local operator dashboard")</p>
             <h1>
                 @(IsEntityView ? currentSnapshot.EntityName : isAdministrator ? "Charlie Company Ventures" : "My Operations Dashboard")
                 @if (!IsEntityView)
@@ -47,11 +48,15 @@
             @errorMessage
         </div>
     }
+    else if (isOperationsManager && !IsEntityView && ventureSnapshot.LocalEntities.Count == 0)
+    {
+        <div class="alert alert-warning">No local operations are assigned to your account. Contact a CCV administrator.</div>
+    }
 
     <div class="metric-grid">
         @foreach (var metric in BuildMetrics(currentSnapshot))
         {
-            @if (metric.Href is not null)
+            @if (!isOperationsManager && metric.Href is not null)
             {
                 <NavLink class="@($"metric-card metric-card-link {metric.AccentClass}")" href="@metric.Href">
                     <span>@metric.Label</span>
@@ -79,12 +84,12 @@
         </div>
 
         <div class="metric-grid finance-metric-grid">
-            <NavLink class="metric-card metric-card-link accent-revenue" href="@ExpectedReceivablesHref">
+            <NavLink class="metric-card metric-card-link accent-revenue" href="@(isOperationsManager ? null : ExpectedReceivablesHref)">
                 <span>Expected Receivables</span>
                 <strong>@receivablesSummary.ExpectedBalance.ToString("C2")</strong>
                 <small>@receivablesSummary.ExpectedJobCount.ToString("N0") jobs with an uncollected balance</small>
             </NavLink>
-            <NavLink class="metric-card metric-card-link accent-expired" href="@OverThirtyReceivablesHref">
+            <NavLink class="metric-card metric-card-link accent-expired" href="@(isOperationsManager ? null : OverThirtyReceivablesHref)">
                 <span>Receivables older than 30 days</span>
                 <strong>@receivablesSummary.OverThirtyBalance.ToString("C2")</strong>
                 <small>@receivablesSummary.OverThirtyJobCount.ToString("N0") jobs older than 30 days</small>
@@ -103,7 +108,7 @@
                         <tr>
                             <td>@bucket.Label</td>
                             <td class="text-end">
-                                @if (bucket.JobCount > 0)
+                                @if (!isOperationsManager && bucket.JobCount > 0)
                                 {
                                     <NavLink href="@AgingReceivablesHref(bucket.Slug)" aria-label="@($"View {bucket.JobCount} jobs in {bucket.Label}")">@bucket.JobCount.ToString("N0")</NavLink>
                                 }
@@ -117,7 +122,7 @@
                     }
                 </tbody>
                 <tfoot>
-                    <tr class="fw-bold"><td>Total</td><td class="text-end"><NavLink href="@ExpectedReceivablesHref">@receivablesSummary.ExpectedJobCount.ToString("N0")</NavLink></td><td class="text-end">@receivablesSummary.ExpectedBalance.ToString("C2")</td></tr>
+                    <tr class="fw-bold"><td>Total</td><td class="text-end"><NavLink href="@(isOperationsManager ? null : ExpectedReceivablesHref)">@receivablesSummary.ExpectedJobCount.ToString("N0")</NavLink></td><td class="text-end">@receivablesSummary.ExpectedBalance.ToString("C2")</td></tr>
                 </tfoot>
             </table>
         </div>
@@ -187,7 +192,7 @@
                             <td><strong>@job.NextPaymentText</strong><br /><small>@job.NextPaymentDateText</small></td>
                             <td>@job.RemainingContractValue.ToString("C2")</td>
                             <td><span class="badge @ForecastBadge(job.ForecastStatus)">@job.ForecastStatus</span>@if (!string.IsNullOrWhiteSpace(job.BlockerText)){<br /><small>@job.BlockerText</small>}</td>
-                            <td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.OperationSlug}/jobs/{job.ExternalId}")">Review</a></td>
+                            <td>@if (!isOperationsManager) { <a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.OperationSlug}/jobs/{job.ExternalId}")">Review</a> }</td>
                         </tr>
                     }
                     </tbody>
@@ -209,70 +214,73 @@
         {
             <div class="finance-table-wrap mt-3"><table class="finance-table"><thead><tr><th>Priority</th><th>Job</th><th>Customer</th><th>Phase</th><th>Blocker</th><th>Days blocked</th><th>Next follow-up</th><th>Revenue at risk</th><th></th></tr></thead><tbody>
             @foreach(var job in jobRiskSummary.Jobs)
-            {<tr class="risk-row-@job.Severity"><td><span class="badge @RiskBadge(job.Severity)">@job.Severity</span></td><td>@job.JobNumber</td><td>@job.CustomerName</td><td>@job.Phase</td><td>@job.BlockerType</td><td>@job.DaysBlocked</td><td>@FormatRiskDate(job.NextFollowUpDate)</td><td>@job.RevenueAtRisk.ToString("C2")</td><td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.OperationSlug}/jobs/{job.ExternalId}")">Review</a></td></tr>}
+            {<tr class="risk-row-@job.Severity"><td><span class="badge @RiskBadge(job.Severity)">@job.Severity</span></td><td>@job.JobNumber</td><td>@job.CustomerName</td><td>@job.Phase</td><td>@job.BlockerType</td><td>@job.DaysBlocked</td><td>@FormatRiskDate(job.NextFollowUpDate)</td><td>@job.RevenueAtRisk.ToString("C2")</td><td>@if (!isOperationsManager) { <a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.OperationSlug}/jobs/{job.ExternalId}")">Review</a> }</td></tr>}
             </tbody></table></div>
         }
     </section>
 
-    <section class="activity-panel">
-        <div>
-            <h2>Accounts payable</h2>
-            <p>@(IsEntityView ? "Open vendor invoices assigned to this local operation and its jobs." : "Open vendor invoices across the local operations available to you.")</p>
-        </div>
-
-        <div class="metric-grid finance-metric-grid">
-            <article class="metric-card accent-expenses">
-                <span>Net AP due</span>
-                <strong>@apSummary.NetDue.ToString("C2")</strong>
-                <small>@apSummary.OpenInvoiceCount.ToString("N0") open @(apSummary.OpenInvoiceCount == 1 ? "invoice" : "invoices") after available credits</small>
-            </article>
-            <article class="metric-card accent-expired">
-                <span>Past due</span>
-                <strong>@apSummary.PastDueBalance.ToString("C2")</strong>
-                <small>@apSummary.PastDueInvoiceCount.ToString("N0") overdue @(apSummary.PastDueInvoiceCount == 1 ? "invoice" : "invoices")</small>
-            </article>
-            <article class="metric-card accent-quotes">
-                <span>Due in 30 days</span>
-                <strong>@apSummary.DueSoonBalance.ToString("C2")</strong>
-                <small>Open balance due through @DateOnly.FromDateTime(DateTime.Today.AddDays(30)).ToString("MM/dd/yyyy")</small>
-            </article>
-            <article class="metric-card accent-jobs">
-                <span>Available credits</span>
-                <strong>@apSummary.AvailableCredits.ToString("C2")</strong>
-                <small>Gross open invoices: @apSummary.GrossOpenBalance.ToString("C2")</small>
-            </article>
-        </div>
-
-        @if (apSummary.Invoices.Count == 0)
-        {
-            <div class="empty-state">No payable invoices have been entered for this dashboard.</div>
-        }
-        else
-        {
-            <div class="finance-table-wrap">
-                <table class="finance-table">
-                    <thead>
-                        <tr><th>Vendor</th><th>Operation</th><th>Invoice</th><th>Job #</th><th>Due</th><th>Past due</th><th>Status</th><th>Open</th></tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var invoice in apSummary.Invoices)
-                        {
-                            <tr>
-                                <td>@invoice.Vendor</td>
-                                <td>@invoice.Operation</td>
-                                <td>@invoice.InvoiceNumber</td>
-                                <td>@invoice.JobNumber</td>
-                                <td>@invoice.DueDate.ToString("MM/dd/yyyy")</td>
-                                <td>@(invoice.DaysPastDue == 0 ? "Current" : $"{invoice.DaysPastDue} days")</td>
-                                <td>@invoice.Status</td>
-                                <td>@invoice.OpenBalance.ToString("C2")</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+    @if (!isOperationsManager)
+    {
+        <section class="activity-panel">
+            <div>
+                <h2>Accounts payable</h2>
+                <p>@(IsEntityView ? "Open vendor invoices assigned to this local operation and its jobs." : "Open vendor invoices across the local operations available to you.")</p>
             </div>
-        }
-    </section>
+
+            <div class="metric-grid finance-metric-grid">
+                <article class="metric-card accent-expenses">
+                    <span>Net AP due</span>
+                    <strong>@apSummary.NetDue.ToString("C2")</strong>
+                    <small>@apSummary.OpenInvoiceCount.ToString("N0") open @(apSummary.OpenInvoiceCount == 1 ? "invoice" : "invoices") after available credits</small>
+                </article>
+                <article class="metric-card accent-expired">
+                    <span>Past due</span>
+                    <strong>@apSummary.PastDueBalance.ToString("C2")</strong>
+                    <small>@apSummary.PastDueInvoiceCount.ToString("N0") overdue @(apSummary.PastDueInvoiceCount == 1 ? "invoice" : "invoices")</small>
+                </article>
+                <article class="metric-card accent-quotes">
+                    <span>Due in 30 days</span>
+                    <strong>@apSummary.DueSoonBalance.ToString("C2")</strong>
+                    <small>Open balance due through @DateOnly.FromDateTime(DateTime.Today.AddDays(30)).ToString("MM/dd/yyyy")</small>
+                </article>
+                <article class="metric-card accent-jobs">
+                    <span>Available credits</span>
+                    <strong>@apSummary.AvailableCredits.ToString("C2")</strong>
+                    <small>Gross open invoices: @apSummary.GrossOpenBalance.ToString("C2")</small>
+                </article>
+            </div>
+
+            @if (apSummary.Invoices.Count == 0)
+            {
+                <div class="empty-state">No payable invoices have been entered for this dashboard.</div>
+            }
+            else
+            {
+                <div class="finance-table-wrap">
+                    <table class="finance-table">
+                        <thead>
+                            <tr><th>Vendor</th><th>Operation</th><th>Invoice</th><th>Job #</th><th>Due</th><th>Past due</th><th>Status</th><th>Open</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var invoice in apSummary.Invoices)
+                            {
+                                <tr>
+                                    <td>@invoice.Vendor</td>
+                                    <td>@invoice.Operation</td>
+                                    <td>@invoice.InvoiceNumber</td>
+                                    <td>@invoice.JobNumber</td>
+                                    <td>@invoice.DueDate.ToString("MM/dd/yyyy")</td>
+                                    <td>@(invoice.DaysPastDue == 0 ? "Current" : $"{invoice.DaysPastDue} days")</td>
+                                    <td>@invoice.Status</td>
+                                    <td>@invoice.OpenBalance.ToString("C2")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+    }
 
     @if (!IsEntityView)
     {
@@ -306,39 +314,42 @@
         </section>
     }
 
-    <details class="activity-panel notification-panel">
-        <summary>
-            <span>
-                <strong>Event notifications</strong>
-                <small>@currentSnapshot.RecentEvents.Count.ToString("N0") @(currentSnapshot.RecentEvents.Count == 1 ? "event" : "events")</small>
-            </span>
-            <span class="notification-panel-hint">Click to expand</span>
-        </summary>
+    @if (!isOperationsManager)
+    {
+        <details class="activity-panel notification-panel">
+            <summary>
+                <span>
+                    <strong>Event notifications</strong>
+                    <small>@currentSnapshot.RecentEvents.Count.ToString("N0") @(currentSnapshot.RecentEvents.Count == 1 ? "event" : "events")</small>
+                </span>
+                <span class="notification-panel-hint">Click to expand</span>
+            </summary>
 
-        <div class="notification-panel-content">
-            <p>Estimate and expense webhook events will appear here as they arrive.</p>
+            <div class="notification-panel-content">
+                <p>Estimate and expense webhook events will appear here as they arrive.</p>
 
-            @if (currentSnapshot.RecentEvents.Count == 0)
-            {
-                <div class="empty-state">No webhook or sync notifications have been received yet.</div>
-            }
-            else
-            {
-                <div class="activity-list">
-                    @foreach (var item in currentSnapshot.RecentEvents.OrderByDescending(e => e.OccurredAt))
-                    {
-                        <div class="activity-item">
-                            <div>
-                                <strong>@item.EventType</strong>
-                                <span>@item.Message</span>
+                @if (currentSnapshot.RecentEvents.Count == 0)
+                {
+                    <div class="empty-state">No webhook or sync notifications have been received yet.</div>
+                }
+                else
+                {
+                    <div class="activity-list">
+                        @foreach (var item in currentSnapshot.RecentEvents.OrderByDescending(e => e.OccurredAt))
+                        {
+                            <div class="activity-item">
+                                <div>
+                                    <strong>@item.EventType</strong>
+                                    <span>@item.Message</span>
+                                </div>
+                                <time>@item.OccurredAt.ToLocalTime().ToString("h:mm tt")</time>
                             </div>
-                            <time>@item.OccurredAt.ToLocalTime().ToString("h:mm tt")</time>
-                        </div>
-                    }
-                </div>
-            }
-        </div>
-    </details>
+                        }
+                    </div>
+                }
+            </div>
+        </details>
+    }
 </section>
 
 @code {
@@ -357,6 +368,7 @@
     private string forecastSortColumn = "date";
     private bool forecastSortDescending = true;
     private bool isAdministrator;
+    private bool isOperationsManager;
 
     private IReadOnlyList<RevenueForecastJobRow> FilteredForecastJobs
     {
@@ -407,7 +419,15 @@
         try
         {
             errorMessage = null;
-            isAdministrator = await OperationAccess.IsAdministratorAsync();
+            var user = (await AuthenticationStateProvider.GetAuthenticationStateAsync()).User;
+            isOperationsManager = user.IsInRole(ApplicationRoles.OperationsManager);
+            isAdministrator = user.IsInRole(ApplicationRoles.Administrator) && !isOperationsManager;
+            currentSnapshot = DashboardSnapshot.Empty;
+            ventureSnapshot = VentureDashboardSnapshot.Empty;
+            apSummary = ApDashboardSummary.Empty;
+            receivablesSummary = ReceivablesSummary.Empty;
+            jobRiskSummary = JobRiskSummary.Empty;
+            revenueForecastSummary = RevenueForecastSummary.Empty;
 
             if (IsEntityView)
             {
@@ -420,15 +440,13 @@
 
                 if (entitySnapshot is null)
                 {
-                    ventureSnapshot = await DashboardDataSource.GetVentureSnapshotAsync(CancellationToken.None);
-                    currentSnapshot = ventureSnapshot.Rollup;
                     errorMessage = "The selected local service entity could not be found.";
                     return;
                 }
 
                 currentSnapshot = entitySnapshot;
                 await LoadReceivablesAsync(EntitySlug);
-                await LoadAccountsPayableAsync(EntitySlug);
+                if (!isOperationsManager) await LoadAccountsPayableAsync(EntitySlug);
                 await LoadJobRiskAsync(EntitySlug);
                 await LoadRevenueForecastAsync(EntitySlug);
                 return;
@@ -440,7 +458,7 @@
             ventureSnapshot = ventureSnapshot with { LocalEntities = allowedEntities, Rollup = BuildRollup(allowedEntities, ventureSnapshot.Rollup) };
             currentSnapshot = ventureSnapshot.Rollup;
             await LoadReceivablesAsync();
-            await LoadAccountsPayableAsync();
+            if (!isOperationsManager) await LoadAccountsPayableAsync();
             await LoadJobRiskAsync();
             await LoadRevenueForecastAsync();
         }

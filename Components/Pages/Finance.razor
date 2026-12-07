@@ -1,7 +1,8 @@
 @page "/finance"
 @page "/entity/{EntitySlug}/finance"
 @rendermode InteractiveServer
-@attribute [Authorize]
+@attribute [Authorize(Policy = ApplicationRoles.FinanceDashboardPolicy)]
+@using CharleyCompany.Dashboard.Web.Data
 @using CharleyCompany.Dashboard.Web.Models
 @using CharleyCompany.Dashboard.Web.Services
 @inject IFinanceDataSource FinanceDataSource

@@ -138,7 +138,7 @@ Alternatively, set `ConnectionStrings__DefaultConnection` as an environment vari
 
 ## Roles And Local Operations
 
-The application uses `Administrator` and `LocalOperator` Identity roles. Configure the first administrator through environment variables or User Secrets; never commit the bootstrap password:
+The application uses `Administrator`, `LocalOperator`, and `Operations Manager` Identity roles. Configure the first administrator through environment variables or User Secrets; never commit the bootstrap password:
 
 ```powershell
 dotnet user-secrets set "BootstrapAdmin:Email" "admin@example.com"
@@ -147,7 +147,9 @@ dotnet user-secrets set "BootstrapAdmin:Password" "A-STRONG-UNIQUE-PASSWORD"
 
 In production, use `BootstrapAdmin__Email` and `BootstrapAdmin__Password`. After the first administrator is created and assigned, remove the bootstrap password from the environment. Administrators manage operations, local operator accounts, many-to-many operation assignments, and integration secret references at `/admin/operations`.
 
-Creating an active operation automatically enables its `/entity/{slug}` and `/entity/{slug}/finance` dashboards. Local operators see only operations assigned to their account; administrators see the complete venture rollup.
+Creating an active operation automatically enables its `/entity/{slug}` and `/entity/{slug}/finance` dashboards. Local operators and operations managers see only operations assigned to their account. Administrators see the complete venture rollup.
+
+To set up an operations manager, open **User Admin**, select **Manage** for the account, choose **Operations Manager**, select the local operations, and save. The main dashboard rolls up the selected locations. Operations managers have access to the operations dashboards, with accounts payable sections and finance dashboards restricted.
 
 ## Consolidated Operations Console
 

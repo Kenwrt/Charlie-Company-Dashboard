@@ -20,7 +20,9 @@
             {
                 <article class="local-entity-card">
                     <div><strong>@location.Name</strong><span>@LocationText(location)</span></div>
-                    <div class="d-flex gap-2"><a class="btn btn-primary" href="@($"entity/{location.Slug}")">Operations dashboard</a><a class="btn btn-outline-primary" href="@($"entity/{location.Slug}/finance")">Location finance</a></div>
+                    <div class="d-flex gap-2"><a class="btn btn-primary" href="@($"entity/{location.Slug}")">Operations dashboard</a><AuthorizeView Policy="@ApplicationRoles.FinanceDashboardPolicy">
+                        <a class="btn btn-outline-primary" href="@($"entity/{location.Slug}/finance")">Location finance</a>
+                    </AuthorizeView></div>
                 </article>
             }
         </div>

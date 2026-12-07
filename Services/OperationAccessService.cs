@@ -26,7 +26,7 @@ public sealed class OperationAccessService(
         await using var dbContext = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         var query = dbContext.LocalOperations.AsNoTracking().Where(operation => operation.IsActive);
 
-        if (principal.IsInRole(ApplicationRoles.Administrator))
+        if (principal.IsInRole(ApplicationRoles.Administrator) && !principal.IsInRole(ApplicationRoles.OperationsManager))
         {
             return await query.OrderBy(operation => operation.Name).ToListAsync(cancellationToken);
         }

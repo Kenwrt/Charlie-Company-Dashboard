@@ -48,6 +48,10 @@ try
         .AddInteractiveServerComponents();
 
     builder.Services.AddCascadingAuthenticationState();
+    builder.Services.AddAuthorization(options =>
+        options.AddPolicy(ApplicationRoles.FinanceDashboardPolicy, policy => policy
+            .RequireAuthenticatedUser()
+            .RequireAssertion(context => !context.User.IsInRole(ApplicationRoles.OperationsManager))));
     builder.Services.AddScoped<IdentityRedirectManager>();
     builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
     builder.Services.AddDataProtection()
