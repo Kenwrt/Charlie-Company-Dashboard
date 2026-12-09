@@ -1,5 +1,5 @@
 @page "/hcp/{OperationSlug}/{Kind}/{ExternalId}"
-@attribute [Authorize(Roles = $"{ApplicationRoles.Administrator},{ApplicationRoles.LocalOperator}")]
+@attribute [Authorize(Roles = ApplicationRoles.HousecallProDashboardRoles)]
 @using System.ComponentModel.DataAnnotations
 @using System.Security.Claims
 @using System.Text.Json

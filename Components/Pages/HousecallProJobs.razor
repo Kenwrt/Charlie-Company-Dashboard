@@ -1,5 +1,5 @@
 @page "/hcp/jobs"
-@attribute [Authorize(Roles = $"{ApplicationRoles.Administrator},{ApplicationRoles.LocalOperator}")]
+@attribute [Authorize(Roles = ApplicationRoles.HousecallProDashboardRoles)]
 @using CharleyCompany.Dashboard.Web.Data
 @using CharleyCompany.Dashboard.Web.Services
 @using CharleyCompany.Dashboard.Web.Options
@@ -8,6 +8,7 @@
 @implements IDisposable
 @inject IDbContextFactory<ApplicationDbContext> DbContextFactory
 @inject OperationAccessService OperationAccess
+@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject HousecallProDataService HousecallPro
 
 <PageTitle>Housecall Pro Jobs</PageTitle>
@@ -56,7 +57,9 @@
             <InputDate class="form-control" @bind-Value="throughDate" />
         </div>
         <div class="col-md-3 d-flex align-items-end justify-content-end">
-            <button class="btn btn-primary" @onclick="SyncAsync" disabled="@syncing">@(syncing ? "Syncing…" : "Sync now")</button>
+            <AuthorizeView Roles="@($"{ApplicationRoles.Administrator},{ApplicationRoles.LocalOperator}")">
+                <button class="btn btn-primary" @onclick="SyncAsync" disabled="@syncing">@(syncing ? "Syncing…" : "Sync now")</button>
+            </AuthorizeView>
         </div>
     </div>
 
@@ -319,6 +322,9 @@
 
     private async Task SyncAsync()
     {
+        var user = (await AuthenticationStateProvider.GetAuthenticationStateAsync()).User;
+        if (!user.IsInRole(ApplicationRoles.Administrator) && !user.IsInRole(ApplicationRoles.LocalOperator)) return;
+
         syncing = true;
         message = null;
         try

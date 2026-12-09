@@ -9,6 +9,8 @@ public static class ApplicationRoles
     public const string FinanceDashboardPolicy = "FinanceDashboard";
     public const string AssignedOperationRoles = LocalOperator + "," + OperationsManager;
 
+    public const string HousecallProDashboardRoles = Administrator + "," + AssignedOperationRoles;
+
     public static readonly string[] All = [Administrator, LocalOperator, OperationsManager];
 
     public static bool UsesOperationAssignments(string role) =>

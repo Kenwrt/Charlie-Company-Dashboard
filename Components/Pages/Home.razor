@@ -56,7 +56,7 @@
     <div class="metric-grid">
         @foreach (var metric in BuildMetrics(currentSnapshot))
         {
-            @if (!isOperationsManager && metric.Href is not null)
+            @if (metric.Href is not null)
             {
                 <NavLink class="@($"metric-card metric-card-link {metric.AccentClass}")" href="@metric.Href">
                     <span>@metric.Label</span>
@@ -128,7 +128,7 @@
         </div>
     </section>
 
-    <section class="activity-panel revenue-forecast-panel">
+    <section id="revenue-forecast" class="activity-panel revenue-forecast-panel">
         <div>
             <h2>Job revenue forecast</h2>
             <p>Every active job, its current phase, expected next phase, and the next customer payment. Forecast totals include all open payment milestones.</p>
@@ -192,7 +192,7 @@
                             <td><strong>@job.NextPaymentText</strong><br /><small>@job.NextPaymentDateText</small></td>
                             <td>@job.RemainingContractValue.ToString("C2")</td>
                             <td><span class="badge @ForecastBadge(job.ForecastStatus)">@job.ForecastStatus</span>@if (!string.IsNullOrWhiteSpace(job.BlockerText)){<br /><small>@job.BlockerText</small>}</td>
-                            <td>@if (!isOperationsManager) { <a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.OperationSlug}/jobs/{job.ExternalId}")">Review</a> }</td>
+                            <td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.OperationSlug}/jobs/{job.ExternalId}")">Review</a></td>
                         </tr>
                     }
                     </tbody>
@@ -383,7 +383,7 @@
     private bool IsEntityView => !string.IsNullOrWhiteSpace(EntitySlug);
     private string DashboardOperationSlug => IsEntityView
         ? currentSnapshot.EntitySlug
-        : ventureSnapshot.LocalEntities.FirstOrDefault()?.EntitySlug ?? "nashville";
+        : isOperationsManager ? string.Empty : ventureSnapshot.LocalEntities.FirstOrDefault()?.EntitySlug ?? "nashville";
     private string ExpectedReceivablesHref => $"hcp/jobs?operation={DashboardOperationSlug}&receivables=expected&allDates=true";
     private string OverThirtyReceivablesHref => $"hcp/jobs?operation={DashboardOperationSlug}&receivables=over30&allDates=true";
     private string AgingReceivablesHref(string bucket) => $"hcp/jobs?operation={DashboardOperationSlug}&receivables=aging&aging={bucket}&allDates=true";

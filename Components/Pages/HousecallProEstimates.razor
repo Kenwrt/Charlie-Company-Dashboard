@@ -1,5 +1,5 @@
 @page "/hcp/estimates"
-@attribute [Authorize(Roles = $"{ApplicationRoles.Administrator},{ApplicationRoles.LocalOperator}")]
+@attribute [Authorize(Roles = ApplicationRoles.HousecallProDashboardRoles)]
 @using CharleyCompany.Dashboard.Web.Data
 @using CharleyCompany.Dashboard.Web.Services
 @using Microsoft.AspNetCore.Authorization
