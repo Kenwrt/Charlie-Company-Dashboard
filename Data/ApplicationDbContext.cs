@@ -75,6 +75,15 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<OperationsReportEntry>(entry =>
+        {
+            entry.ToTable("OperationsReportEntries");
+            entry.HasIndex(row => new { row.LocalOperationId, row.PayeeId, row.Period, row.Revision })
+                .HasDatabaseName("IX_OperationsReportEntries_StreamRevision").IsUnique();
+            entry.HasIndex(row => row.UniqueReference).IsUnique();
+            entry.HasOne<LocalOperation>().WithMany().HasForeignKey(row => row.LocalOperationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
 
         builder.Entity<ControlledDocumentVersion>(entity =>
         {

@@ -1,0 +1,159 @@
+@page "/operations/friday-report"
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@attribute [Authorize(Roles = OperationsReportingService.Roles)]
+@inject OperationsReportingService Reports
+
+<PageTitle>Friday Operations Report</PageTitle>
+<section class="dashboard-shell">
+    <h1>Friday Operations Report</h1>
+    @if (access is null)
+    {
+        <p>Nashville reporting requires an active operation assignment or administrator access.</p>
+    }
+    else
+    {
+        <p>@access.Operation.EffectiveDisplayName</p>
+        @if (payees.Count == 0) { <p>No Operations Manager is assigned to Nashville.</p> }
+        <EditForm Model="report" OnSubmit="LoadAsync">
+            <fieldset disabled="@busy" class="row g-3 mb-3">
+                <label class="col-md-4">Operations Manager
+                    <InputSelect class="form-select" @bind-Value="payee">
+                        @foreach (var item in payees)
+                        {
+                            <option value="@item.Id">@item.Name</option>
+                        }
+                    </InputSelect>
+                </label>
+                <label class="col-md-4">Week ending Friday
+                    <InputDate class="form-control" @bind-Value="friday" />
+                </label>
+                <div class="col-md-4 align-self-end"><button class="btn btn-secondary" type="submit">Load report</button></div>
+            </fieldset>
+        </EditForm>
+        @if (loaded is { } selection && selection == (payee, friday))
+        {
+            <p>Use Nashville activity only. Enter a note when a figure is unavailable. Use the notes to identify jobs worked, explain gaps, or record a follow-up.</p>
+            <EditForm Model="report" OnValidSubmit="SubmitAsync">
+                <fieldset disabled="@(busy || access.CanApprove)">
+                    <div class="table-responsive">
+                        <table class="table align-middle">
+                            <thead><tr><th>Measure</th><th>Prior week</th><th>This week</th><th>Target</th><th>Notes</th></tr></thead>
+                            <tbody>
+                                @for (var index = 0; index < FridayReport.Definitions.Length; index++)
+                                {
+                                    var label = FridayReport.Definitions[index].Label;
+                                    var metric = report.Metrics[index];
+                                    <tr>
+                                        <th scope="row">@label</th>
+                                        <td>@(previous?.Metrics[index].Actual?.ToString("0.##") ?? "—")</td>
+                                        <td><InputNumber class="form-control" @bind-Value="metric.Actual" aria-label="@($"{label} actual")" min="0" step="0.01" /></td>
+                                        <td><InputText class="form-control" @bind-Value="metric.Target" aria-label="@($"{label} target")" maxlength="160" /></td>
+                                        <td><InputText class="form-control" @bind-Value="metric.Notes" aria-label="@($"{label} notes")" maxlength="500" /></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <label class="d-block mb-3">Outreach plan and next actions<InputTextArea class="form-control" @bind-Value="report.NextActions" maxlength="4000" /></label>
+                    <label class="d-block mb-3">Estimates expiring in 14 days, owner and call date<InputTextArea class="form-control" @bind-Value="report.ExpiringEstimates" maxlength="4000" /></label>
+                    <label class="d-block mb-3">Operations issues, cash impact and fixes<InputTextArea class="form-control" @bind-Value="report.OperationsNotes" maxlength="4000" /></label>
+                    <label class="d-block mb-3">Source references<InputTextArea class="form-control" @bind-Value="report.SourceReferences" maxlength="2000" /></label>
+                    @if (!access.CanApprove)
+                    {
+                        <button class="btn btn-primary" type="submit">Submit report version</button>
+                    }
+                </fieldset>
+            </EditForm>
+            <h2 class="mt-4">Submission history</h2>
+            @foreach (var entry in rows.Where(row => row.Kind == OperationsReportingService.Weekly).Reverse())
+            {
+                <button type="button" class="btn btn-link" disabled="@busy" @onclick="() => ShowVersion(entry)">
+                    Revision @entry.Revision · @entry.RecordedAt.ToString("yyyy-MM-dd HH:mm 'UTC'")
+                </button>
+            }
+        }
+    }
+    @if (message is not null)
+    {
+        <p role="status" class="alert alert-info mt-3">@message</p>
+    }
+</section>
+
+@code {
+    private ReportingAccess? access;
+    private IReadOnlyList<ReportingPayee> payees = [];
+    private IReadOnlyList<OperationsReportEntry> rows = [];
+    private FridayReport report = new();
+    private FridayReport? previous;
+    private string payee = "";
+    private DateOnly friday;
+    private (string Payee, DateOnly Friday)? loaded;
+    private bool busy;
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunAsync(async () =>
+        {
+            access = await Reports.GetAccessAsync();
+            if (access is null)
+                return;
+
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+                DateTimeOffset.UtcNow, access.Operation.TimeZone).DateTime);
+            friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7);
+            payees = await Reports.GetPayeesAsync();
+            payee = payees.FirstOrDefault()?.Id ?? "";
+            if (payee.Length > 0)
+                await ReloadAsync();
+        });
+    }
+
+    private Task LoadAsync() => RunAsync(ReloadAsync);
+
+    private async Task ReloadAsync()
+    {
+        loaded = null;
+        if (friday.DayOfWeek != DayOfWeek.Friday || friday.Year < 2026)
+            throw new ReportingException("Select a Friday from 2026 or later.");
+
+        rows = await Reports.ReadAsync(payee, friday);
+        previous = Latest(await Reports.ReadAsync(payee, friday.AddDays(-7)));
+        report = Latest(rows) ?? new FridayReport();
+        loaded = (payee, friday);
+    }
+
+    private static FridayReport? Latest(IEnumerable<OperationsReportEntry> entries)
+    {
+        var entry = entries.LastOrDefault(row => row.Kind == OperationsReportingService.Weekly);
+        return entry is null ? null : OperationsReportingService.ReadDetails<FridayReport>(entry);
+    }
+
+    private void ShowVersion(OperationsReportEntry entry)
+    {
+        report = OperationsReportingService.ReadDetails<FridayReport>(entry);
+        message = $"Viewing revision {entry.Revision}.";
+    }
+
+    private Task SubmitAsync() => RunAsync(async () =>
+    {
+        if (loaded != (payee, friday))
+            return;
+
+        await Reports.SubmitWeeklyAsync(friday, report, rows.LastOrDefault()?.Revision ?? 0);
+        await ReloadAsync();
+        message = "Friday report submitted.";
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy)
+            return;
+        busy = true;
+        message = null;
+        try { await action(); }
+        catch (ReportingException ex) { message = ex.Message; }
+        finally { busy = false; }
+    }
+}

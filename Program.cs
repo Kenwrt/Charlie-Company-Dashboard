@@ -139,6 +139,7 @@ try
     builder.Services.AddSingleton<DashboardNotificationService>();
     builder.Services.AddMemoryCache();
     builder.Services.AddScoped<OperationAccessService>();
+    builder.Services.AddScoped<OperationsReportingService>();
     builder.Services.AddScoped<OperationCatalogService>();
     builder.Services.AddSingleton<OperationalEventBroker>();
     builder.Services.AddScoped<OperationalEventPublisher>();

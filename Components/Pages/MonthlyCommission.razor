@@ -1,0 +1,377 @@
+@page "/operations/commission"
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@using static CharleyCompany.Dashboard.Web.Services.OperationsReportingService
+@attribute [Authorize(Roles = OperationsReportingService.Roles)]
+@inject OperationsReportingService Reports
+
+<PageTitle>Monthly Commission</PageTitle>
+<section class="dashboard-shell">
+    <h1>Monthly Commission</h1>
+    @if (access is null)
+    {
+        <p>Nashville reporting requires an active operation assignment or administrator access.</p>
+    }
+    else
+    {
+        <p>@access.Operation.EffectiveDisplayName</p>
+        <fieldset disabled="@busy" class="row g-3 mb-3">
+            <label class="col-md-4">Operations Manager
+                <select class="form-select" @bind="payee">
+                    @foreach (var item in payees)
+                    {
+                        <option value="@item.Id">@item.Name</option>
+                    }
+                </select>
+            </label>
+            <label class="col-md-4">Statement month
+                <InputDate class="form-control" Type="InputDateType.Month" @bind-Value="month" />
+            </label>
+            <div class="col-md-4 align-self-end"><button class="btn btn-secondary" @onclick="LoadAsync">Load statement</button></div>
+        </fieldset>
+
+        @if (loaded == (payee, Period))
+        {
+            <fieldset disabled="@busy">
+                <h2>@Period.ToString("MMMM yyyy") statement</h2>
+                @if (latestIssue is not null)
+                {
+                    var issued = ReadDetails<StatementIssue>(latestIssue);
+                    <p>Issued @latestIssue.RecordedAt.ToString("yyyy-MM-dd HH:mm 'UTC'") · Undisputed at issue @issued.UndisputedTotal.ToString("C") · Held lines @issued.HeldLineIds.Length</p>
+                    <p>@issued.Note</p>
+                }
+                else
+                {
+                    <p>No statement has been issued for this month.</p>
+                }
+                @if (lines.Length > 0)
+                {
+                    <div class="table-responsive">
+                        <table class="table align-middle">
+                            <thead><tr><th>Job and evidence</th><th>Date</th><th>Cash</th><th>Excluded</th><th>Tier / rate / split</th><th>Commission</th><th>Status</th></tr></thead>
+                            <tbody>
+                                @foreach (var row in lines)
+                                {
+                                    var line = ReadDetails<CommissionLine>(row);
+                                    var approval = approvals.FirstOrDefault(entry => ReadDetails<InvoiceApproval>(entry).LineIds.Contains(row.Id));
+                                    var held = IsHeld(rows, row.Id);
+                                    <tr>
+                                        <td>
+                                            <details>
+                                                <summary>@line.JobNumber · @row.Kind</summary>
+                                                <p>@line.Reference · @line.Rules</p>
+                                                <p>@line.Evidence</p>
+                                                @if (line.ReceiptEvidence is { } receipt)
+                                                {
+                                                    <p>Signed @receipt.SignedOn · Deposit @receipt.DepositOn · Eligible @receipt.EligibleOn</p>
+                                                    <p>Agreement @receipt.AgreementReference · Margin @(receipt.MarginPercent)% · Floor @(receipt.MarginFloor)%</p>
+                                                    <p>@receipt.MarginApproval @receipt.SplitApproval</p>
+                                                }
+                                                @if (access.CanApprove)
+                                                {
+                                                    <p>Audit line ID <code>@row.Id</code></p>
+                                                    @if (line.OriginalId is { } original)
+                                                    {
+                                                        <p>Original line ID <code>@original</code></p>
+                                                    }
+                                                }
+                                            </details>
+                                        </td>
+                                        <td>@line.EventDate</td><td>@line.Cash.ToString("C")</td><td>@line.Exclusions.ToString("C")</td>
+                                        <td>@line.Tier / @line.Rate.ToString("0.##%") / @(line.SplitPercent)%</td>
+                                        <td>@line.Amount.ToString("C")</td>
+                                        <td>
+                                            @(approval is not null ? "Approved" : held ? "Held" : latestIssue is not null && ReadDetails<StatementIssue>(latestIssue).LineIds.Contains(row.Id) ? "Issued" : "Draft")
+                                            @if (access.CanApprove && approval is null)
+                                            {
+                                                <button type="button" class="btn btn-sm btn-link" @onclick="() => reviewLine = row.Id">Review</button>
+                                                @if (!held && latestIssue is not null && ReadDetails<StatementIssue>(latestIssue).LineIds.Contains(row.Id))
+                                                {
+                                                    <label class="d-block"><input type="checkbox" checked="@selected.Contains(row.Id)" @onchange="args => Select(row.Id, args)" /> Include in invoice</label>
+                                                }
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                <h2>Approved invoices</h2>
+                @foreach (var entry in approvals)
+                {
+                    var invoice = ReadDetails<InvoiceApproval>(entry);
+                    var payments = ActivePayments(rows).Where(row => ReadDetails<PaymentRecord>(row).InvoiceId == entry.Id).ToArray();
+                    var paidTotal = payments.Sum(row => ReadDetails<PaymentRecord>(row).Amount);
+                    <p>@invoice.Invoice · Received @invoice.Received · Due @invoice.Due · Approved @invoice.Amount.ToString("C")</p>
+                    @if (access.CanApprove)
+                    {
+                        <p>Recorded payments @paidTotal.ToString("C") · Outstanding @((invoice.Amount - paidTotal).ToString("C"))</p>
+                        @if (paidTotal < invoice.Amount)
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => paymentInvoice = entry.Id">Record payment</button>
+                        }
+                        @foreach (var paymentRow in payments)
+                        {
+                            var payment = ReadDetails<PaymentRecord>(paymentRow);
+                            var clearing = rows.Where(row => row.Kind == Cleared).Select(ReadDetails<ClearingRecord>)
+                                .SingleOrDefault(record => record.PaymentId == paymentRow.Id);
+                            <p class="mt-2">@payment.PaidOn · @payment.Amount.ToString("C") · @payment.Reference · @payment.Evidence
+                                @if (clearing is not null)
+                                {
+                                    <span> · Cleared @clearing.Date · @clearing.Reference</span>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-sm btn-link" @onclick="() => clearingPayment = paymentRow.Id">Record clearing</button>
+                                    <button type="button" class="btn btn-sm btn-link" @onclick="() => voidPayment = paymentRow.Id">Correct payment record</button>
+                                }
+                            </p>
+                        }
+                    }
+                }
+            </fieldset>
+
+            @if (access.CanApprove)
+            {
+                <fieldset class="mt-4" disabled="@busy">
+                    @if (reviewLine is { } lineId)
+                    {
+                        <h3>Review commission line</h3>
+                        <label class="d-block mb-2">Written decision<textarea class="form-control" @bind="reviewReason" maxlength="2000"></textarea></label>
+                        <button class="btn btn-outline-primary" @onclick="() => SaveAsync(() => Reports.ReviewLineAsync(payee, Period, lineId, true, reviewReason, Revision))">Hold disputed line</button>
+                        <button class="btn btn-outline-primary" @onclick="() => SaveAsync(() => Reports.ReviewLineAsync(payee, Period, lineId, false, reviewReason, Revision))">Release hold</button>
+                    }
+                    @if (paymentInvoice is { } invoiceId)
+                    {
+                        <h3>Record an external payment</h3>
+                        <label class="d-block mb-2">Accounting payment or allocation reference<input class="form-control" @bind="paymentReference" maxlength="180" /></label>
+                        <label class="d-block mb-2">Payment date<input class="form-control" type="date" @bind="paidOn" /></label>
+                        <label class="d-block mb-2">Amount<input class="form-control" type="number" step="0.01" @bind="paidAmount" /></label>
+                        <label class="d-block mb-2">Evidence reference<input class="form-control" @bind="paymentEvidence" maxlength="2000" /></label>
+                        <button class="btn btn-primary" @onclick="() => SaveAsync(() => Reports.RecordPaymentAsync(payee, Period, invoiceId, paymentReference, paidOn, paidAmount, paymentEvidence, Revision))">Save payment record</button>
+                    }
+                    @if (clearingPayment is { } paymentId)
+                    {
+                        <h3>Record bank clearing</h3>
+                        <label class="d-block mb-2">Reconciliation reference<input class="form-control" @bind="clearingReference" maxlength="180" /></label>
+                        <label class="d-block mb-2">Cleared date<input class="form-control" type="date" @bind="clearedDate" /></label>
+                        <button class="btn btn-primary" @onclick="() => SaveAsync(() => Reports.RecordClearingAsync(payee, Period, paymentId, clearingReference, clearedDate, Revision))">Save clearing record</button>
+                    }
+                    @if (voidPayment is { } voidId)
+                    {
+                        <h3>Void an uncleared payment record</h3>
+                        <p>Confirm the accounting correction first. The original entry stays in the audit history.</p>
+                        <label class="d-block mb-2">Correction or accounting void reference<textarea class="form-control" @bind="voidEvidence" maxlength="2000"></textarea></label>
+                        <button class="btn btn-outline-danger" @onclick="() => SaveAsync(() => Reports.VoidPaymentAsync(payee, Period, voidId, voidEvidence, Revision))">Void payment record</button>
+                    }
+                    <details class="mt-3">
+                        <summary>Add reconciled customer receipt</summary>
+                        <p>Use a company-wide unique receipt allocation ID. Record the first Housecall Pro lead source and credited closer, tier rationale, cash exclusions, cancellation-window evidence when applicable, and accounting receipt reference.</p>
+                        <EditForm Model="receiptInput" OnValidSubmit="AddReceiptAsync">
+                            <div class="row g-2">
+                                <label class="col-md-4">Receipt allocation ID<InputText class="form-control" @bind-Value="receiptInput.Reference" maxlength="180" /></label>
+                                <label class="col-md-4">Synced Housecall Pro job number<InputText class="form-control" @bind-Value="receiptInput.JobNumber" maxlength="100" /></label>
+                                <label class="col-md-4">Executed agreement reference<InputText class="form-control" @bind-Value="receiptInput.AgreementReference" maxlength="220" /></label>
+                                <label class="col-md-4">Tier<InputSelect class="form-select" @bind-Value="receiptInput.Tier"><option value="">Choose a tier</option><option value="A">A · Self-generated</option><option value="B">B · Company lead / upsell</option><option value="C">C · Old client / expired estimate</option></InputSelect></label>
+                                <label class="col-md-4">Gross cash<InputNumber class="form-control" @bind-Value="receiptInput.Cash" step="0.01" /></label>
+                                <label class="col-md-4">Excluded cash<InputNumber class="form-control" @bind-Value="receiptInput.Exclusions" step="0.01" /></label>
+                                <label class="col-md-4">Signed date<InputDate class="form-control" @bind-Value="receiptInput.SignedOn" /></label>
+                                <label class="col-md-4">Deposit date<InputDate class="form-control" @bind-Value="receiptInput.DepositOn" /></label>
+                                <label class="col-md-4">Collection date<InputDate class="form-control" @bind-Value="receiptInput.CollectedOn" /></label>
+                                <label class="col-md-4">Commission eligibility date<InputDate class="form-control" @bind-Value="receiptInput.EligibleOn" /></label>
+                                <label class="col-md-4">Engagement end date, if applicable<InputDate class="form-control" @bind-Value="receiptInput.EndedOn" /></label>
+                                <label class="col-md-4">Margin percent<InputNumber class="form-control" @bind-Value="receiptInput.MarginPercent" /></label>
+                                <label class="col-md-4">Margin floor percent<InputNumber class="form-control" @bind-Value="receiptInput.MarginFloor" /></label>
+                                <label class="col-md-4">Payee split percent<InputNumber class="form-control" @bind-Value="receiptInput.SplitPercent" /></label>
+                                <label class="col-md-4"><InputCheckbox @bind-Value="receiptInput.HasMarginException" /> Written pre-signing margin exception</label>
+                                <label class="col-md-6">Margin authority reference<InputText class="form-control" @bind-Value="receiptInput.MarginApproval" maxlength="500" /></label>
+                                <label class="col-md-6">Written pre-close split reference<InputText class="form-control" @bind-Value="receiptInput.SplitApproval" maxlength="500" /></label>
+                                <label class="col-12">Reconciliation and attribution evidence<InputTextArea class="form-control" @bind-Value="receiptInput.Evidence" maxlength="3000" /></label>
+                                <div><button class="btn btn-primary" type="submit">Add receipt line</button></div>
+                            </div>
+                        </EditForm>
+                    </details>
+                    <details class="mt-3">
+                        <summary>Add clawback</summary>
+                        <label class="d-block mb-2">Original receipt audit line ID<input class="form-control" @bind="originalLine" /></label>
+                        <label class="d-block mb-2">Adjustment reference<input class="form-control" @bind="reversalReference" maxlength="180" /></label>
+                        <label class="d-block mb-2">Refund, chargeback, cancellation or write-off date<input class="form-control" type="date" @bind="reversalDate" /></label>
+                        <label class="d-block mb-2">Affected eligible cash<input class="form-control" type="number" step="0.01" @bind="reversalCash" /></label>
+                        <label class="d-block mb-2">Reason and source evidence<textarea class="form-control" @bind="reversalReason" maxlength="3000"></textarea></label>
+                        <button class="btn btn-primary" @onclick="AddReversalAsync">Add clawback line</button>
+                    </details>
+                    <details class="mt-3">
+                        <summary>Issue statement</summary>
+                        <label class="d-block mb-2">Delivery or revision note<textarea class="form-control" @bind="issueNote" maxlength="2000"></textarea></label>
+                        <button class="btn btn-primary" @onclick="() => SaveAsync(() => Reports.IssueAsync(payee, Period, issueNote, Revision))">Issue in CCD</button>
+                    </details>
+                    <details class="mt-3">
+                        <summary>Approve a contractor invoice</summary>
+                        <p>Select the invoiced, undisputed lines in the statement above.</p>
+                        <label class="d-block mb-2">Signed invoice reference<input class="form-control" @bind="invoiceReference" maxlength="180" /></label>
+                        <label class="d-block mb-2">Complete invoice received<input class="form-control" type="date" @bind="invoiceReceived" /></label>
+                        <label class="d-block mb-2">Approval and reconciliation evidence<textarea class="form-control" @bind="approvalEvidence" maxlength="2000"></textarea></label>
+                        <button class="btn btn-primary" @onclick="() => SaveAsync(() => Reports.ApproveAsync(payee, Period, invoiceReference, invoiceReceived, selected.ToArray(), approvalEvidence, Revision))">Approve selected lines</button>
+                    </details>
+                </fieldset>
+
+                <h2 class="mt-4">Audit history</h2>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead><tr><th>Revision</th><th>Recorded UTC</th><th>Action</th><th>Actor account ID</th><th>Evidence</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in rows.Where(row => row.Kind != Weekly).Reverse())
+                            {
+                                <tr><td>@row.Revision</td><td>@row.RecordedAt.ToString("yyyy-MM-dd HH:mm:ss")</td><td>@row.Kind</td><td>@row.ActorId</td><td>@Describe(row)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    }
+    @if (message is not null)
+    {
+        <p role="status" class="alert alert-info mt-3">@message</p>
+    }
+</section>
+
+@code {
+    private ReportingAccess? access;
+    private IReadOnlyList<ReportingPayee> payees = [];
+    private IReadOnlyList<OperationsReportEntry> rows = [];
+    private OperationsReportEntry[] lines = [];
+    private OperationsReportEntry[] approvals = [];
+    private OperationsReportEntry? latestIssue;
+    private DateTime month;
+    private DateOnly Period => new(month.Year, month.Month, 1);
+    private string payee = "";
+    private (string Payee, DateOnly Month)? loaded;
+    private int Revision => rows.LastOrDefault()?.Revision ?? 0;
+    private bool busy;
+    private string? message;
+    private ReceiptInput receiptInput = new();
+    private readonly HashSet<Guid> selected = [];
+    private Guid? reviewLine;
+    private string reviewReason = "";
+    private string originalLine = "";
+    private string reversalReference = "";
+    private DateOnly reversalDate;
+    private decimal reversalCash;
+    private string reversalReason = "";
+    private string issueNote = "";
+    private string invoiceReference = "";
+    private DateOnly invoiceReceived;
+    private string approvalEvidence = "";
+    private Guid? paymentInvoice;
+    private string paymentReference = "";
+    private DateOnly paidOn;
+    private decimal paidAmount;
+    private string paymentEvidence = "";
+    private Guid? voidPayment;
+    private string voidEvidence = "";
+    private Guid? clearingPayment;
+    private string clearingReference = "";
+    private DateOnly clearedDate;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunAsync(async () =>
+        {
+            access = await Reports.GetAccessAsync();
+            if (access is null)
+                return;
+
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+                DateTimeOffset.UtcNow, access.Operation.TimeZone).DateTime);
+            month = new DateTime(today.Year, today.Month, 1).AddMonths(-1);
+            if (month < new DateTime(2026, 12, 1))
+                month = new DateTime(2026, 12, 1);
+            reversalDate = invoiceReceived = paidOn = clearedDate = today;
+            payees = await Reports.GetPayeesAsync();
+            payee = payees.FirstOrDefault()?.Id ?? "";
+            if (payee.Length > 0)
+                await ReloadAsync();
+        });
+    }
+
+    private Task LoadAsync() => RunAsync(ReloadAsync);
+
+    private async Task ReloadAsync()
+    {
+        if (loaded != (payee, Period))
+        {
+            receiptInput = new ReceiptInput();
+            reviewReason = originalLine = reversalReference = reversalReason = issueNote = "";
+            invoiceReference = approvalEvidence = paymentReference = paymentEvidence = clearingReference = "";
+            paidAmount = reversalCash = 0;
+        }
+
+        loaded = null;
+        rows = await Reports.ReadAsync(payee, Period);
+        lines = rows.Where(row => row.Kind is Receipt or Reversal).ToArray();
+        approvals = rows.Where(row => row.Kind == Approved).ToArray();
+        latestIssue = rows.LastOrDefault(row => row.Kind == Issued);
+        selected.Clear();
+        reviewLine = paymentInvoice = clearingPayment = voidPayment = null;
+        voidEvidence = "";
+        loaded = (payee, Period);
+    }
+
+    private void Select(Guid id, ChangeEventArgs args)
+    {
+        if (args.Value is true)
+            selected.Add(id);
+        else
+            selected.Remove(id);
+    }
+
+    private Task AddReceiptAsync() => SaveAsync(async () =>
+    {
+        await Reports.AddReceiptAsync(payee, Period, receiptInput, Revision);
+        receiptInput = new ReceiptInput();
+    });
+
+    private Task AddReversalAsync() => SaveAsync(async () =>
+    {
+        if (!Guid.TryParse(originalLine, out var original))
+            throw new ReportingException("Enter the audit line ID of the original receipt.");
+        await Reports.AddReversalAsync(payee, Period, original, reversalReference, reversalDate, reversalCash, reversalReason, Revision);
+        originalLine = reversalReference = reversalReason = "";
+        reversalCash = 0;
+    });
+
+    private Task SaveAsync(Func<Task> action) => RunAsync(async () =>
+    {
+        if (loaded != (payee, Period))
+            return;
+        await action();
+        message = "Audit entry saved.";
+        await ReloadAsync();
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy)
+            return;
+        busy = true;
+        message = null;
+        try { await action(); }
+        catch (ReportingException ex) { message = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private static string Describe(OperationsReportEntry row) => row.Kind switch
+    {
+        Receipt or Reversal => $"{ReadDetails<CommissionLine>(row).Reference} · Job {ReadDetails<CommissionLine>(row).JobNumber}",
+        Review => $"{ReadDetails<LineReview>(row).LineId} · {ReadDetails<LineReview>(row).Reason}",
+        Issued => ReadDetails<StatementIssue>(row).Note,
+        Approved => $"{ReadDetails<InvoiceApproval>(row).Invoice} · {ReadDetails<InvoiceApproval>(row).Evidence}",
+        Payment => ReadDetails<PaymentRecord>(row).Reference,
+        Cleared => ReadDetails<ClearingRecord>(row).Reference,
+        Voided => ReadDetails<PaymentVoid>(row).Evidence,
+        _ => ""
+    };
+}

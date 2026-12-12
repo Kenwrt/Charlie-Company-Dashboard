@@ -22,6 +22,34 @@ namespace CharleyCompany.Dashboard.Web.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.OperationsReportEntry", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<string>("ActorId").IsRequired().HasMaxLength(450).HasColumnType("character varying(450)");
+                    b.Property<string>("Details").IsRequired().HasColumnType("text");
+                    b.Property<string>("Kind").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                    b.Property<int>("LocalOperationId").HasColumnType("integer");
+                    b.Property<string>("PayeeId").IsRequired().HasMaxLength(450).HasColumnType("character varying(450)");
+                    b.Property<DateOnly>("Period").HasColumnType("date");
+                    b.Property<DateTimeOffset>("RecordedAt").HasColumnType("timestamp with time zone");
+                    b.Property<int>("Revision").HasColumnType("integer");
+                    b.Property<string>("UniqueReference").HasMaxLength(220).HasColumnType("character varying(220)");
+
+                    b.HasKey("Id");
+                    b.HasIndex("UniqueReference").IsUnique();
+                    b.HasIndex("LocalOperationId", "PayeeId", "Period", "Revision").IsUnique().HasDatabaseName("IX_OperationsReportEntries_StreamRevision");
+                    b.ToTable("OperationsReportEntries", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.OperationsReportEntry", b =>
+                {
+                    b.HasOne("CharleyCompany.Dashboard.Web.Data.LocalOperation", null)
+                        .WithMany()
+                        .HasForeignKey("LocalOperationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.ApplicationUser", b =>
                 {
                     b.Property<string>("Id")
