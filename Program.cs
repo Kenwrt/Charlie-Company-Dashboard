@@ -140,6 +140,13 @@ try
     builder.Services.AddMemoryCache();
     builder.Services.AddScoped<OperationAccessService>();
     builder.Services.AddScoped<OperationsReportingService>();
+    builder.Services.Configure<CompanyCamOptions>(builder.Configuration.GetSection("CompanyCam:Nashville"));
+    builder.Services.AddHttpClient<CompanyCamFridayEvidenceService>(client =>
+    {
+        client.BaseAddress = new Uri("https://app.companycam.com/public_api/v1/");
+        client.Timeout = TimeSpan.FromSeconds(12);
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+        .RemoveAllLoggers();
     builder.Services.AddScoped<OperationCatalogService>();
     builder.Services.AddSingleton<OperationalEventBroker>();
     builder.Services.AddScoped<OperationalEventPublisher>();

@@ -422,6 +422,52 @@ public sealed class HousecallProDataService(
             : value;
     }
 
+    // Callers must resolve the job from their authorized local operation first.
+    internal async Task<IReadOnlyList<string>> GetCompanyCamProjectIdsAsync(
+        string operationSlug, string externalId, CancellationToken cancellationToken)
+    {
+        var connection = await connections.ResolveAsync(operationSlug, cancellationToken);
+        if (connection is null)
+            throw new InvalidOperationException("Housecall Pro is not configured for this operation.");
+
+        using var document = await GetDocumentAsync(
+            $"{settings.JobsEndpoint.TrimEnd('/')}/{Uri.EscapeDataString(externalId)}?expand%5B%5D=attachments",
+            connection, cancellationToken);
+        var job = document.RootElement;
+        if (Text(job, "id") != externalId)
+            throw new InvalidDataException("Housecall Pro returned a different job.");
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        AddProjectLink(Text(job, "companycam_project_url"));
+        foreach (var collection in new[] { "attachments", "links" })
+        {
+            if (!job.TryGetProperty(collection, out var links) || links.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var link in links.EnumerateArray())
+            {
+                if (link.ValueKind == JsonValueKind.String)
+                    AddProjectLink(link.GetString());
+                else
+                    foreach (var field in new[] { "url", "href", "link", "web_url", "download_url", "file_url" })
+                        AddProjectLink(Text(link, field));
+            }
+        }
+
+        return ids.ToArray();
+
+        void AddProjectLink(string? value)
+        {
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps ||
+                url.Host != "app.companycam.com" || !url.IsDefaultPort || url.UserInfo.Length != 0)
+                return;
+
+            var segments = url.AbsolutePath.Trim('/').Split('/');
+            if (segments.Length == 2 && segments[0] == "projects" &&
+                segments[1] is { Length: > 0 and <= 24 } id && id.All(char.IsAsciiDigit))
+                ids.Add(id);
+        }
+    }
+
     public async Task<HcpJobPaymentHistory?> GetJobPaymentHistoryAsync(
         string operationSlug,
         string externalId,

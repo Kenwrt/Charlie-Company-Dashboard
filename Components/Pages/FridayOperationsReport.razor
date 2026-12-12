@@ -3,6 +3,7 @@
 @using CharleyCompany.Dashboard.Web.Services
 @attribute [Authorize(Roles = OperationsReportingService.Roles)]
 @inject OperationsReportingService Reports
+@inject CompanyCamFridayEvidenceService CompanyCam
 
 <PageTitle>Friday Operations Report</PageTitle>
 <section class="dashboard-shell">
@@ -65,6 +66,45 @@
                     }
                 </fieldset>
             </EditForm>
+            <section class="mt-4" aria-labelledby="companycam-evidence-heading">
+                <h2 id="companycam-evidence-heading">CompanyCam evidence</h2>
+                @if (!CompanyCam.IsConfigured)
+                {
+                    <p>The read-only Nashville connection is awaiting configuration.</p>
+                }
+                else if (!access.CanApprove)
+                {
+                    <p>Enter Housecall Pro job numbers for jobs you worked, separated by commas or new lines. CCD counts evidence within the scheduled job window and the Saturday–Friday reporting week.</p>
+                    <label class="d-block mb-2">Housecall Pro job numbers
+                        <textarea class="form-control" @bind="companyCamJobNumbers" @bind:after="ClearCompanyCamEvidence" maxlength="1600" disabled="@busy"></textarea>
+                    </label>
+                    <button type="button" class="btn btn-outline-primary" disabled="@(busy || string.IsNullOrWhiteSpace(companyCamJobNumbers))" @onclick="ReadCompanyCamAsync">Read CompanyCam evidence</button>
+                    <p class="form-text">Submit the report to retain the evidence counts with this version.</p>
+                }
+                @if (report.CompanyCamEvidence is { } evidence)
+                {
+                    var matched = evidence.Jobs.Count(job => job.UnavailableReason is null);
+                    var documented = evidence.Jobs.Count(job => job.Photos is > 0 && job.CompletedChecklists is > 0);
+                    <p class="mt-2">@documented of @evidence.Jobs.Length jobs have both photo and completed-checklist evidence. @matched jobs verified. Read @evidence.ReadAt.ToString("yyyy-MM-dd HH:mm 'UTC'").</p>
+                    <p class="text-muted">@(evidence.ChecklistTemplateIds.Length == 0 ? "Any completed checklist qualifies." : "Only configured checklist templates qualify.") The combined Housecall Pro and CompanyCam completeness KPI includes a separate review of the required records.</p>
+                    <div class="table-responsive">
+                        <table class="table align-middle">
+                            <thead><tr><th scope="col">Housecall Pro job</th><th scope="col">Photos</th><th scope="col">Completed checklists</th><th scope="col">Evidence status</th></tr></thead>
+                            <tbody>
+                                @foreach (var job in evidence.Jobs)
+                                {
+                                    <tr>
+                                        <th scope="row">@job.JobNumber</th>
+                                        <td>@(job.Photos?.ToString() ?? "—")</td>
+                                        <td>@(job.CompletedChecklists?.ToString() ?? "—")</td>
+                                        <td>@(job.UnavailableReason ?? (job.Photos is > 0 && job.CompletedChecklists is > 0 ? "Evidence found" : "Evidence incomplete"))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
             <h2 class="mt-4">Submission history</h2>
             @foreach (var entry in rows.Where(row => row.Kind == OperationsReportingService.Weekly).Reverse())
             {
@@ -87,6 +127,7 @@
     private FridayReport report = new();
     private FridayReport? previous;
     private string payee = "";
+    private string companyCamJobNumbers = "";
     private DateOnly friday;
     private (string Payee, DateOnly Friday)? loaded;
     private bool busy;
@@ -121,6 +162,7 @@
         rows = await Reports.ReadAsync(payee, friday);
         previous = Latest(await Reports.ReadAsync(payee, friday.AddDays(-7)));
         report = Latest(rows) ?? new FridayReport();
+        LoadCompanyCamJobNumbers();
         loaded = (payee, friday);
     }
 
@@ -133,8 +175,25 @@
     private void ShowVersion(OperationsReportEntry entry)
     {
         report = OperationsReportingService.ReadDetails<FridayReport>(entry);
+        LoadCompanyCamJobNumbers();
         message = $"Viewing revision {entry.Revision}.";
     }
+
+    private void LoadCompanyCamJobNumbers() =>
+        companyCamJobNumbers = report.CompanyCamEvidence is { } evidence
+            ? string.Join(", ", evidence.Jobs.Select(job => job.JobNumber))
+            : "";
+
+    private void ClearCompanyCamEvidence() => report.CompanyCamEvidence = null;
+
+    private Task ReadCompanyCamAsync() => RunAsync(async () =>
+    {
+        if (loaded != (payee, friday) || access is null || access.CanApprove)
+            return;
+
+        report.CompanyCamEvidence = await CompanyCam.ReadAsync(friday, companyCamJobNumbers);
+        message = "CompanyCam evidence read. Submit the report to save these counts.";
+    });
 
     private Task SubmitAsync() => RunAsync(async () =>
     {

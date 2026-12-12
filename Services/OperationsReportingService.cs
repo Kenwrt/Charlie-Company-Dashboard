@@ -89,6 +89,8 @@ public sealed class OperationsReportingService(
         Require(!access.CanApprove, "An assigned Operations Manager submits their own report.");
         Require(friday.DayOfWeek == DayOfWeek.Friday && friday <= Today(access).AddDays(7),
             "Enter a Friday for the reporting week.");
+        Require(report.CompanyCamEvidence is null || report.CompanyCamEvidence.Friday == friday,
+            "CompanyCam evidence must be read for this reporting week.");
         Require(report.Metrics.Length == FridayReport.Definitions.Length &&
             report.Metrics.All(metric => (metric.Actual is >= 0 and <= 100000000 || metric.Actual is null && ValidText(metric.Notes, 500)) &&
                 ValidText(metric.Target, 160) && (metric.Notes?.Length ?? 0) <= 500),
@@ -386,6 +388,7 @@ public sealed class FridayReport
     public string SourceReferences { get; set; } = "";
     public string ExpiringEstimates { get; set; } = "";
     public string OperationsNotes { get; set; } = "";
+    public CompanyCamFridaySnapshot? CompanyCamEvidence { get; set; }
 }
 
 public sealed class FridayMetric
