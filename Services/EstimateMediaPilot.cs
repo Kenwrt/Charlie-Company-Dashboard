@@ -10,6 +10,7 @@ namespace CharleyCompany.Dashboard.Web.Services;
 public sealed class EstimateMediaPilot(
     IDbContextFactory<ApplicationDbContext> database,
     EstimateMediaProvider provider,
+    EstimateMediaStorage storage,
     IOptions<EstimateMediaPilotOptions> options,
     ILogger<EstimateMediaPilot> logger) : BackgroundService
 {
@@ -149,16 +150,36 @@ public sealed class EstimateMediaPilot(
             db.Add(new EstimateMediaItem { LinkId = id, Kind = source.Kind, SourceId = source.Id, CapturedAt = source.CapturedAt });
         await db.SaveChangesAsync(ct);
 
-        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id && row.State != "Posted").ToListAsync(ct);
+        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id).ToListAsync(ct);
         var lookup = sources.ToDictionary(row => (row.Kind, row.Id));
+        string? issue = null;
         foreach (var row in rows)
-            await DeliverAsync(db, link, estimate, row, lookup.GetValueOrDefault((row.Kind, row.SourceId)), ct);
-        await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.Issue != null)
-            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue, (string?)null), ct);
+        {
+            try
+            {
+                if (row.State == "Posted" && storage.Contains(row)) continue;
+                var media = await storage.ReadAsync(row, ct);
+                if (media is null && lookup.TryGetValue((row.Kind, row.SourceId), out var source))
+                {
+                    media = await provider.DownloadAsync(source, ct);
+                    await storage.SaveAsync(row, media, ct);
+                }
+                if (row.State != "Posted")
+                    await DeliverAsync(db, link, estimate, row, media, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is (IOException or UnauthorizedAccessException or PilotMediaException or HttpRequestException))
+            {
+                logger.LogWarning("Estimate media item {ItemId} could not sync ({FailureType}).", row.Id, ex.GetType().Name);
+                issue ??= ex is PilotMediaException ? ex.Message :
+                    "A media item could not be copied or delivered. CCD will check again.";
+            }
+        }
+        await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.Issue != issue)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue, issue), ct);
     }
 
     private async Task DeliverAsync(ApplicationDbContext db, EstimateMediaLink link, JsonElement estimate,
-        EstimateMediaItem row, SourceMedia? source, CancellationToken ct)
+        EstimateMediaItem row, MediaBytes? media, CancellationToken ct)
     {
         var selected = PickOption(estimate, row.TargetOptionId);
         if (selected is null) return;
@@ -169,8 +190,7 @@ public sealed class EstimateMediaPilot(
             await ReconcileAsync(db, link, row.Id, row.TargetOptionId!, row.Filename!, ct);
             return;
         }
-        if (source is null || row.State != "Pending") return;
-        var media = await provider.DownloadAsync(source, ct);
+        if (media is null || row.State != "Pending") return;
         var fileName = Filename(link, optionId, row.Kind, row.SourceId, media.Extension);
         var current = await provider.EstimateAsync(link.CompanyId, link.EstimateId, ct);
         var currentOption = PickOption(current, row.TargetOptionId);

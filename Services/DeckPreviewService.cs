@@ -14,7 +14,8 @@ public sealed class DeckPreviewService(
     DeckPreviewGateway gateway,
     IDataProtectionProvider protection,
     IConfiguration configuration,
-    IWebHostEnvironment environment)
+    IWebHostEnvironment environment,
+    EstimateMediaStorage estimateMediaStorage)
 {
     public const int MaxCommentLength = 1200;
     private const int MaxPhotoBytes = 8 * 1024 * 1024;
@@ -308,7 +309,10 @@ public sealed class DeckPreviewService(
         var root = configuration["EstimatePictures:StoragePath"];
         if (string.IsNullOrWhiteSpace(root)) root = Path.Combine(environment.ContentRootPath, "EstimatePictures");
         var path = Path.GetFullPath(photo.StoragePath);
-        if (!Within(path, root)) throw Unavailable();
+        var allowed = photo.RequirementKey.StartsWith("companycam-", StringComparison.Ordinal)
+            ? Within(path, estimateMediaStorage.DesignRoot)
+            : Within(path, root);
+        if (!allowed) throw Unavailable();
         return File.OpenRead(path);
     }
 

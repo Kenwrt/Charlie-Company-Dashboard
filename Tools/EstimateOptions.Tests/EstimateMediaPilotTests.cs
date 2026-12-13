@@ -7,6 +7,7 @@ using CharleyCompany.Dashboard.Web.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
@@ -32,6 +33,7 @@ public sealed class EstimateMediaPilotTests
         var factory = serviceProvider.GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
         await using var db = factory.CreateDbContext();
         using var providerHttp = new ProviderHandler();
+        var mediaFolder = Path.Combine(Path.GetTempPath(), scratch.Database!);
         try
         {
             await db.Database.MigrateAsync();
@@ -49,7 +51,9 @@ public sealed class EstimateMediaPilotTests
             var provider = new EstimateMediaProvider(new ProviderClientFactory(providerHttp),
                 OptionsFactory.Create(new HousecallProOptions { Ccvg = new() { Enabled = true, ApiKey = "umbrella-test" } }),
                 OptionsFactory.Create(new CompanyCamOptions { ApplicationKey = "companycam-test" }), options);
-            var pilot = new EstimateMediaPilot(factory, provider, options, NullLogger<EstimateMediaPilot>.Instance);
+            var storage = new EstimateMediaStorage(new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["EstimateMediaPilot:StoragePath"] = mediaFolder }).Build());
+            var pilot = new EstimateMediaPilot(factory, provider, storage, options, NullLogger<EstimateMediaPilot>.Instance);
 
             await pilot.RunAsync(start, default);
             Assert.Equal(2, providerHttp.CreatedNames.Count);
@@ -62,6 +66,8 @@ public sealed class EstimateMediaPilotTests
 
             var addon = await db.Set<EstimateMediaItem>().Where(row => row.LinkId == links[1].Id).ToListAsync();
             Assert.All(addon, item => Assert.Equal("Pending", item.State));
+            Assert.All(addon, item => Assert.True(storage.Contains(item)));
+            providerHttp.SourceDeleted = true;
             foreach (var item in addon) item.TargetOptionId = "option-addon-b";
             await db.SaveChangesAsync();
 
@@ -73,8 +79,14 @@ public sealed class EstimateMediaPilotTests
             Assert.Equal(3, providerHttp.Writes.Select(row => row.Filename).Distinct().Count());
             Assert.Equal(3, await db.Set<EstimateMediaItem>().CountAsync(row => row.State == "Posted"));
             Assert.Equal(2, await db.Set<QuoteCase>().CountAsync());
+            foreach (var item in addon)
+                Assert.NotEmpty((await storage.ReadAsync(item, default))!.Bytes);
         }
-        finally { await db.Database.EnsureDeletedAsync(); }
+        finally
+        {
+            if (Directory.Exists(mediaFolder)) Directory.Delete(mediaFolder, recursive: true);
+            await db.Database.EnsureDeletedAsync();
+        }
     }
 
     [Fact]
@@ -100,6 +112,7 @@ public sealed class EstimateMediaPilotTests
 
     private sealed class ProviderHandler : HttpMessageHandler
     {
+        public bool SourceDeleted { get; set; }
         public List<string> CreatedNames { get; } = [];
         public List<((string Estimate, string Option) Target, string Filename)> Writes { get; } = [];
 
@@ -131,6 +144,7 @@ public sealed class EstimateMediaPilotTests
                     return new HttpResponseMessage(Writes.Count == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.Created);
                 }
 
+                Assert.Equal(HttpMethod.Get, request.Method);
                 string[] options = estimate == "estimate-main" ? ["option-main"] : ["option-addon-a", "option-addon-b"];
                 return Json(new { id = estimate, company_id = "location-m",
                     estimate_number = estimate == "estimate-main" ? "1" : "2", customer = new { display_name = "Same Customer" },
@@ -151,7 +165,7 @@ public sealed class EstimateMediaPilotTests
 
             if (parts[^1] == "description") return Envelope(new { });
             var project = parts[3];
-            if (parts[^1] == "videos" && project == "1") return Envelope(Array.Empty<object>());
+            if (SourceDeleted || (parts[^1] == "videos" && project == "1")) return Envelope(Array.Empty<object>());
             return Envelope(new[] { new { id = "same-source-id", project_id = project, company_id = "company-test",
                 uris = new[] { new { type = "original", url = "https://img.companycam.com/test.jpg" } },
                 playback_url = "https://companycam-video.s3.amazonaws.com/test.mp4" } });

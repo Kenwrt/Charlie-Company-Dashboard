@@ -11,8 +11,7 @@ public sealed class EstimateMediaWorkspaceService(
     IDbContextFactory<ApplicationDbContext> database,
     OperationAccessService access,
     EstimateMediaProvider provider,
-    IConfiguration configuration,
-    IWebHostEnvironment environment,
+    EstimateMediaStorage storage,
     IOptions<EstimateMediaPilotOptions> pilot)
 {
     public async Task<EstimateMediaView?> ReadAsync(ClaimsPrincipal user, int quoteId, CancellationToken ct = default)
@@ -84,7 +83,7 @@ public sealed class EstimateMediaWorkspaceService(
             row.Id == versionId && row.QuoteCaseId == quoteId && row.Status == "Draft" && row.ApprovedAt == null))
             throw new PilotMediaException("Select a current draft deck design.");
 
-        var root = configuration["EstimatePictures:StoragePath"] ?? Path.Combine(environment.ContentRootPath, "EstimatePictures");
+        var root = storage.DesignRoot;
         var directory = Path.Combine(root, $"estimate-{quoteId}", $"task-{taskId}");
         var created = new List<string>();
         try
@@ -138,10 +137,8 @@ public sealed class EstimateMediaWorkspaceService(
     {
         var row = await db.Set<EstimateMediaItem>().AsNoTracking().SingleOrDefaultAsync(item =>
             item.Id == mediaId && item.LinkId == link.Id && (!photoOnly || item.Kind == "photo"), ct);
-        if (row is null || link.ProjectId is null) throw Unavailable();
-        var items = await provider.ReadMediaAsync(link.ProjectId, row.Kind == "photo" ? "photos" : "videos", ct);
-        var source = items.FirstOrDefault(item => item.Id == row.SourceId) ?? throw Unavailable();
-        return await provider.DownloadAsync(source, ct);
+        if (row is null) throw Unavailable();
+        return await storage.ReadAsync(row, ct) ?? throw Unavailable();
     }
 
     private static PilotMediaException Unavailable() => new("This estimate media is unavailable.");

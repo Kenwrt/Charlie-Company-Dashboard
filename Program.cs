@@ -151,6 +151,7 @@ try
         .AddTypedClient<CompanyCamFridayEvidenceService>();
     builder.Services.Configure<EstimateMediaPilotOptions>(builder.Configuration.GetSection("EstimateMediaPilot"));
     builder.Services.AddSingleton<EstimateMediaProvider>();
+    builder.Services.AddSingleton<EstimateMediaStorage>();
     builder.Services.AddScoped<EstimateMediaWorkspaceService>();
     builder.Services.AddHostedService<EstimateMediaPilot>();
     builder.Services.AddScoped<OperationCatalogService>();
