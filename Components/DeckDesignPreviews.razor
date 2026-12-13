@@ -39,6 +39,11 @@
                             }
                         </select>
                     </label>
+                    @if (TaskItem.Photos.Any(photo => photo.Id == photoId))
+                    {
+                        <button type="button" class="btn btn-outline-danger btn-sm mb-2"
+                                @onclick="RemoveSelectedPhotoAsync">Delete selected photo</button>
+                    }
                     <p class="small">Choose a JPEG, PNG, or WebP up to 8 MiB that shows the whole deck, house connection, stairs, landings, and nearby patio or yard. Use supporting views for review or submit them as separate previews.</p>
                 }
                 <label class="form-label d-block">Customer approval reference
@@ -160,9 +165,18 @@
     [Parameter, EditorRequired] public QuoteProjectTask TaskItem { get; set; } = null!;
     [Parameter, EditorRequired] public EstimateOption Option { get; set; } = null!;
     [Parameter] public bool Editable { get; set; }
+    [Parameter] public EventCallback<int> PhotoRemoved { get; set; }
 
     private bool loaded;
     private bool busy;
+    private async Task RemoveSelectedPhotoAsync()
+    {
+        var selectedPhoto = photoId;
+        photoId = 0;
+        ClearConsent();
+        await PhotoRemoved.InvokeAsync(selectedPhoto);
+    }
+
     private int photoId;
     private Guid selectedId;
     private bool authorized;

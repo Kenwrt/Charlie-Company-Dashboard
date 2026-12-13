@@ -83,6 +83,7 @@ namespace CharleyCompany.Dashboard.Web.Migrations
                     b.Property<string>("SourceId").IsRequired().HasColumnType("text");
                     b.Property<string>("Kind").IsRequired().HasColumnType("text");
                     b.Property<DateTimeOffset>("CapturedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("RemovedAt").HasColumnType("timestamp with time zone");
                     b.Property<string>("TargetOptionId").HasColumnType("text");
                     b.Property<string>("Filename").HasColumnType("text");
                     b.Property<string>("AttachmentId").HasColumnType("text");
@@ -2360,6 +2361,9 @@ namespace CharleyCompany.Dashboard.Web.Migrations
 
             modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.QuoteProjectTaskPhoto", b =>
                 {
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -4586,6 +4590,7 @@ namespace CharleyCompany.Dashboard.Web.Migrations
                     b.Property<string>("SourceId").IsRequired().HasColumnType("text");
                     b.Property<string>("Kind").IsRequired().HasColumnType("text");
                     b.Property<DateTimeOffset>("CapturedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("RemovedAt").HasColumnType("timestamp with time zone");
                     b.Property<string>("TargetOptionId").HasColumnType("text");
                     b.Property<string>("Filename").HasColumnType("text");
                     b.Property<string>("AttachmentId").HasColumnType("text");

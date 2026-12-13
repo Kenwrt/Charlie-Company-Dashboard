@@ -51,6 +51,11 @@
                     }
                     else
                     {
+                        @if (item.Kind == "photo")
+                        {
+                            <button type="button" class="btn btn-outline-danger btn-sm mb-2" disabled="@busy"
+                                    @onclick="() => RemovePhotoAsync(item.Id)">Delete from gallery</button>
+                        }
                         <p class="small">@DeliveryLabel(item.State)</p>
                         @if (item.State == "Pending" && state.CanSend && state.Options.Count > 1)
                         {
@@ -113,6 +118,13 @@
         await Media.SelectOptionAsync(user, QuoteId, id, option);
         view = await Media.ReadAsync(user, QuoteId);
         message = "Option selected. CCD will verify and post the attachment on its next sync.";
+    });
+
+    private Task RemovePhotoAsync(int id) => RunAsync(async user =>
+    {
+        await Media.RemoveGalleryPhotoAsync(user, QuoteId, id);
+        view = await Media.ReadAsync(user, QuoteId);
+        message = "Photo deleted from the CCD gallery.";
     });
 
     private Task ImportAsync() => RunAsync(async user =>

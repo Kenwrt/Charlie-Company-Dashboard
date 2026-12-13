@@ -218,7 +218,7 @@ else
                                 <label class="form-label" for="@($"additional-photos-{task.Id}")">Other pictures (optional)</label>
                                 <InputFile id="@($"additional-photos-{task.Id}")" class="form-control"
                                     OnChange="args => CapturePicturesAsync(task, AdditionalPhotoRequirement, args)" accept="image/*" multiple />
-                                @foreach (var photo in task.Photos.Where(photo => photo.RequirementKey == "additional"))
+                                @foreach (var photo in task.Photos.Where(photo => photo.RequirementKey == "additional" || photo.RequirementKey.StartsWith("companycam-", StringComparison.Ordinal)))
                                 {
                                     <small class="d-block mt-2">@photo.OriginalFileName · @FormatFileSize(photo.FileSize)</small>
                                 }
@@ -278,7 +278,8 @@ else
                                     }
                                     <DeckDesignPreviews @key="previewKey" QuoteId="QuoteId" VersionId="version.Id"
                                         Revision="@revision" TaskItem="task" Option="taskOption"
-                                        Editable="@(version.Status == "Draft" && version.ApprovedAt is null)" />
+                                        Editable="@(version.Status == "Draft" && version.ApprovedAt is null)"
+                                        PhotoRemoved="id => RemoveTaskPhotoAsync(task.Id, id)" />
                                 }
                                 <div class="row g-3 my-2">
                                     <label class="col-md-6">Number of crews
@@ -2907,6 +2908,38 @@ else
         rule.CalculationMethod == CostRuleCalculationMethods.PercentOfDirectCost
             ? $"{rule.Rate:N2}%"
             : $"{rule.Rate:C2} {rule.CalculationMethod}";
+
+    private async Task RemoveTaskPhotoAsync(int taskId, int photoId)
+    {
+        if (quote is null) return;
+        var user = (await AuthenticationStateProvider.GetAuthenticationStateAsync()).User;
+        var operations = await OperationAccess.GetAccessibleOperationsAsync(user);
+        if (!operations.Any(operation => operation.Id == quote.LocalOperationId)) return;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (!await RequireEditableVersionAsync(db)) return;
+        var photo = await db.QuoteProjectTaskPhotos.SingleOrDefaultAsync(item => item.Id == photoId &&
+            item.QuoteProjectTaskId == taskId && item.QuoteProjectTask.QuoteCaseId == quote.Id &&
+            !item.QuoteProjectTask.IsDeleted);
+        if (photo is null)
+        {
+            await ReloadAsync();
+            return;
+        }
+
+        photo.RemovedAt = DateTimeOffset.UtcNow;
+        await AddAuditEventAsync(db, quote, $"Removed photo {photoId} from Project Task {taskId}.");
+        try
+        {
+            await db.SaveChangesAsync();
+            message = "Photo deleted from the design task.";
+        }
+        catch (DbUpdateException)
+        {
+            message = "The estimate changed before the photo could be deleted.";
+        }
+        await ReloadAsync();
+    }
 
     private async Task CapturePicturesAsync(
         QuoteProjectTask task,

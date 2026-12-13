@@ -336,6 +336,7 @@ public sealed class QuoteProjectTaskPhoto
     [Required, StringLength(80)] public string RequirementKey { get; set; } = "additional";
     [Required, StringLength(160)] public string RequirementLabel { get; set; } = "Additional Photo";
     public long FileSize { get; set; }
+    public DateTimeOffset? RemovedAt { get; set; }
     public DateTimeOffset CapturedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

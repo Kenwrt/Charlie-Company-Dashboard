@@ -346,6 +346,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         builder.Entity<QuoteProjectTaskPhoto>(entity =>
         {
+            entity.HasQueryFilter(photo => photo.RemovedAt == null);
             entity.HasIndex(photo => new { photo.QuoteProjectTaskId, photo.CapturedAt });
             entity.HasOne(photo => photo.QuoteProjectTask).WithMany(task => task.Photos).HasForeignKey(photo => photo.QuoteProjectTaskId).OnDelete(DeleteBehavior.Cascade);
         });

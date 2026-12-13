@@ -24,6 +24,7 @@ public sealed class EstimateMediaItem
     public DateTimeOffset CapturedAt { get; set; }
     public string? TargetOptionId { get; set; }
     public string? Filename { get; set; }
+    public DateTimeOffset? RemovedAt { get; set; }
     public string? AttachmentId { get; set; }
     public string State { get; set; } = "Pending";
 }

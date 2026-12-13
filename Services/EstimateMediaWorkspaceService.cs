@@ -19,7 +19,7 @@ public sealed class EstimateMediaWorkspaceService(
         await using var db = await database.CreateDbContextAsync(ct);
         var link = await ScopedLinkAsync(db, user, quoteId, ct);
         if (link is null) return null;
-        var media = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == link.Id)
+        var media = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == link.Id && row.RemovedAt == null)
             .OrderByDescending(row => row.CapturedAt)
             .Select(row => new EstimateMediaViewItem(row.Id, row.Kind, row.CapturedAt, row.State, row.TargetOptionId))
             .ToListAsync(ct);
@@ -50,9 +50,31 @@ public sealed class EstimateMediaWorkspaceService(
         var estimate = await provider.EstimateAsync(link.CompanyId, link.EstimateId, CancellationToken.None);
         if (EstimateMediaPilot.PickOption(estimate, optionId) is null)
             throw new PilotMediaException("Select an available option on this Housecall Pro estimate.");
-        if (await db.Set<EstimateMediaItem>().Where(row => row.Id == mediaId && row.LinkId == link.Id && row.State == "Pending")
+        if (await db.Set<EstimateMediaItem>().Where(row => row.Id == mediaId && row.LinkId == link.Id && row.RemovedAt == null && row.State == "Pending")
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.TargetOptionId, optionId)) != 1)
             throw new PilotMediaException("The media changed or is already being sent. Refresh the panel.");
+    }
+
+    public async Task RemoveGalleryPhotoAsync(ClaimsPrincipal user, int quoteId, int photoId)
+    {
+        await using var db = await database.CreateDbContextAsync();
+        var link = await ScopedLinkAsync(db, user, quoteId, CancellationToken.None) ?? throw Unavailable();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var removedAt = DateTimeOffset.UtcNow;
+        if (await db.Set<EstimateMediaItem>().Where(row => row.Id == photoId && row.Kind == "photo" &&
+                row.LinkId == link.Id && row.RemovedAt == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.RemovedAt, removedAt)) == 0) return;
+        var status = await db.Set<QuoteCase>().Where(row => row.Id == quoteId).Select(row => row.Status).SingleAsync();
+        db.QuoteAuditEvents.Add(new QuoteAuditEvent
+        {
+            QuoteCaseId = quoteId,
+            PreviousStatus = status,
+            NewStatus = status,
+            UserId = user.FindFirstValue(ClaimTypes.NameIdentifier),
+            Explanation = $"Removed photo {photoId} from the CCD estimate gallery."
+        });
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task<IResult> FileAsync(ClaimsPrincipal user, int quoteId, int mediaId, CancellationToken ct)
@@ -136,7 +158,7 @@ public sealed class EstimateMediaWorkspaceService(
         CancellationToken ct, bool photoOnly = false)
     {
         var row = await db.Set<EstimateMediaItem>().AsNoTracking().SingleOrDefaultAsync(item =>
-            item.Id == mediaId && item.LinkId == link.Id && (!photoOnly || item.Kind == "photo"), ct);
+            item.Id == mediaId && item.LinkId == link.Id && item.RemovedAt == null && (!photoOnly || item.Kind == "photo"), ct);
         if (row is null) throw Unavailable();
         return await storage.ReadAsync(row, ct) ?? throw Unavailable();
     }

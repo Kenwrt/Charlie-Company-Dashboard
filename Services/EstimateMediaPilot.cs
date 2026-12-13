@@ -150,7 +150,7 @@ public sealed class EstimateMediaPilot(
             db.Add(new EstimateMediaItem { LinkId = id, Kind = source.Kind, SourceId = source.Id, CapturedAt = source.CapturedAt });
         await db.SaveChangesAsync(ct);
 
-        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id).ToListAsync(ct);
+        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id && row.RemovedAt == null).ToListAsync(ct);
         var lookup = sources.ToDictionary(row => (row.Kind, row.Id));
         string? issue = null;
         foreach (var row in rows)
@@ -198,7 +198,7 @@ public sealed class EstimateMediaPilot(
         var prior = FindAttachment(currentOption.Value, fileName);
         if (prior is not null)
         {
-            await entry.Where(item => item.State == "Pending" && item.TargetOptionId == row.TargetOptionId)
+            await entry.Where(item => item.State == "Pending" && item.RemovedAt == null && item.TargetOptionId == row.TargetOptionId)
                 .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, "Posted")
                     .SetProperty(item => item.TargetOptionId, optionId).SetProperty(item => item.Filename, fileName)
                     .SetProperty(item => item.AttachmentId, prior), ct);
@@ -207,7 +207,7 @@ public sealed class EstimateMediaPilot(
 
         // Commit the target and deterministic filename before the external request.
         // After an ambiguous failure, read back this target without issuing a second POST.
-        if (await entry.Where(item => item.State == "Pending" && item.TargetOptionId == row.TargetOptionId)
+        if (await entry.Where(item => item.State == "Pending" && item.RemovedAt == null && item.TargetOptionId == row.TargetOptionId)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, "Sending")
                 .SetProperty(item => item.TargetOptionId, optionId).SetProperty(item => item.Filename, fileName), ct) != 1) return;
         await provider.UploadAsync(link, optionId, fileName, media, ct);
