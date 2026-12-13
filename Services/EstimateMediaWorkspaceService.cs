@@ -61,7 +61,7 @@ public sealed class EstimateMediaWorkspaceService(
         var link = await ScopedLinkAsync(db, user, quoteId, CancellationToken.None) ?? throw Unavailable();
         await using var transaction = await db.Database.BeginTransactionAsync();
         var removedAt = DateTimeOffset.UtcNow;
-        if (await db.Set<EstimateMediaItem>().Where(row => row.Id == photoId && row.Kind == "photo" &&
+        if (await db.Set<EstimateMediaItem>().Where(row => row.Id == photoId && (row.Kind == "photo" || row.Kind == "design") &&
                 row.LinkId == link.Id && row.RemovedAt == null)
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.RemovedAt, removedAt)) == 0) return;
         var status = await db.Set<QuoteCase>().Where(row => row.Id == quoteId).Select(row => row.Status).SingleAsync();

@@ -35,15 +35,15 @@
             {
                 var url = $"/estimate-media/{QuoteId}/{item.Id}";
                 <div class="col-lg-4 col-md-6" @key="item.Id">
-                    @if (item.Kind == "photo")
+                    @if (item.Kind is "photo" or "design")
                     {
-                        <a href="@url"><img src="@url" class="img-fluid rounded" loading="lazy" alt="CompanyCam estimate photo" /></a>
+                        <a href="@url"><img src="@url" class="img-fluid rounded" loading="lazy" alt="@(item.Kind == "design" ? "CentCom design image" : "CompanyCam estimate photo")" /></a>
                     }
                     else
                     {
                         <video class="w-100 rounded" controls preload="none" src="@url"></video>
                     }
-                    <p class="small mt-2">Captured @item.CapturedAt.ToString("yyyy-MM-dd HH:mm 'UTC'")</p>
+                    <p class="small mt-2">@(item.Kind == "design" ? "CentCom design preview" : $"Captured {item.CapturedAt:yyyy-MM-dd HH:mm} UTC")</p>
                     @if (TaskId.HasValue)
                     {
                         <label><input type="checkbox" disabled="@(busy || selection.Count >= 2 && !selection.Contains(item.Id))"
@@ -51,7 +51,7 @@
                     }
                     else
                     {
-                        @if (item.Kind == "photo")
+                        @if (item.Kind is "photo" or "design")
                         {
                             <button type="button" class="btn btn-outline-danger btn-sm mb-2" disabled="@busy"
                                     @onclick="() => RemovePhotoAsync(item.Id)">Delete from gallery</button>

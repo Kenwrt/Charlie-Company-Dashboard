@@ -5,6 +5,8 @@ using System.Text.Json;
 using CharleyCompany.Dashboard.Web.Data;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using CharleyCompany.Dashboard.Web.Options;
 
 namespace CharleyCompany.Dashboard.Web.Services;
 
@@ -15,7 +17,8 @@ public sealed class DeckPreviewService(
     IDataProtectionProvider protection,
     IConfiguration configuration,
     IWebHostEnvironment environment,
-    EstimateMediaStorage estimateMediaStorage)
+    EstimateMediaStorage estimateMediaStorage,
+    IOptions<EstimateMediaPilotOptions> mediaPilot)
 {
     public const int MaxCommentLength = 1200;
     private const int MaxPhotoBytes = 8 * 1024 * 1024;
@@ -127,7 +130,8 @@ public sealed class DeckPreviewService(
             DateTimeOffset.UtcNow, JsonSerializer.Serialize(body, JsonSerializerOptions.Web))
         {
             PreviousId = previousId,
-            Comment = previousId.HasValue ? comment : null
+            Comment = previousId.HasValue ? comment : null,
+            QueueHousecallProImage = mediaPilot.Value.Enabled && await HasPilotEstimateAsync(key.QuoteId)
         };
         Save(directory, record);
         return await SubmitAsync(directory, record);
@@ -154,14 +158,13 @@ public sealed class DeckPreviewService(
         using var gate = Lock(directory);
         var saved = await LoadAsync(user, key);
         var record = Read(directory, id) ?? throw Unavailable();
-        var photo = FindPhoto(saved.Task, record.PhotoId);
         var current = saved.IsLatest && record.InputSignature == Signature(saved.Design);
 
         if (action == Action.Review)
         {
             if (!current || record.State != "Succeeded" || !File.Exists(OutputPath(directory, id)))
                 throw new PreviewException("Review requires a current preview with a saved image.");
-            using var original = OpenPhoto(photo);
+            using var original = OpenPhoto(FindPhoto(saved.Task, record.PhotoId));
             PhotoType(original);
             record.ReviewedAt = DateTimeOffset.UtcNow;
             record.ReviewedBy = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw Unavailable();
@@ -179,7 +182,6 @@ public sealed class DeckPreviewService(
         if (record.GatewayJobId is null) throw Unavailable();
         if (action == Action.Cancel && record.State is not ("Queued" or "Running"))
             throw new PreviewException("Only queued or running previews can be cancelled.");
-        if (record.State == "Succeeded" && File.Exists(OutputPath(directory, id))) return Project(directory, record);
 
         try
         {
@@ -190,6 +192,12 @@ public sealed class DeckPreviewService(
                 ApplyJob(directory, record, job);
             }
             await SaveOutputAsync(directory, record);
+            if (current && record.State == "Succeeded" && record.QueueHousecallProImage && mediaPilot.Value.Enabled)
+            {
+                await QueueHousecallProImageAsync(key, directory, record);
+                record.QueueHousecallProImage = false;
+                Save(directory, record);
+            }
             return Project(directory, record);
         }
         catch (DeckPreviewGateway.Rejection ex) { throw new PreviewException(ex.Message); }
@@ -206,7 +214,6 @@ public sealed class DeckPreviewService(
             var saved = await LoadAsync(user, key);
             var directory = DirectoryFor(key);
             var record = Read(directory, id) ?? throw Unavailable();
-            var photo = FindPhoto(saved.Task, record.PhotoId);
             if (!original)
             {
                 if (record.State != "Succeeded" || (download && (record.ReviewedAt is null
@@ -217,7 +224,7 @@ public sealed class DeckPreviewService(
                         download ? "deck-design-preview.png" : null)
                     : Results.NotFound();
             }
-            var stream = OpenPhoto(photo);
+            var stream = OpenPhoto(FindPhoto(saved.Task, record.PhotoId));
             try { return Results.File(stream, PhotoType(stream)); }
             catch { stream.Dispose(); throw; }
         }
@@ -274,6 +281,45 @@ public sealed class DeckPreviewService(
         if (record.State != "Succeeded" || File.Exists(OutputPath(directory, record.Id))) return;
         var bytes = await gateway.OutputAsync(record.OutputObjectId ?? throw new InvalidDataException("Missing preview output."));
         WriteAtomic(OutputPath(directory, record.Id), protector.Protect(bytes));
+    }
+
+    private async Task<bool> HasPilotEstimateAsync(int quoteId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        return await PilotLinks(db, quoteId).AnyAsync();
+    }
+
+    private static IQueryable<EstimateMediaLink> PilotLinks(ApplicationDbContext db, int quoteId) =>
+        db.Set<EstimateMediaLink>().Where(item => item.QuoteId == quoteId && db.LocalOperations.Any(operation =>
+            operation.Id == item.LocalOperationId && operation.IsActive && operation.Slug == EstimateMediaPilot.OperationSlug &&
+            operation.HousecallProLocationId == item.CompanyId));
+
+    private async Task QueueHousecallProImageAsync(Context key, string directory, Record record)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var link = await PilotLinks(db, key.QuoteId).AsNoTracking().SingleOrDefaultAsync();
+        if (link is null) return;
+
+        var sourceId = record.Id.ToString("N");
+        var item = await db.Set<EstimateMediaItem>().SingleOrDefaultAsync(row =>
+            row.LinkId == link.Id && row.Kind == "design" && row.SourceId == sourceId);
+        if (item is not null && (item.RemovedAt is not null || estimateMediaStorage.Contains(item))) return;
+
+        var bytes = protector.Unprotect(await File.ReadAllBytesAsync(OutputPath(directory, record.Id)));
+        if (bytes.Length > EstimateMediaProvider.MaxBytes)
+            throw new PreviewException("The saved design image exceeds the Housecall Pro sync limit of 25 MiB.");
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        if (item is null)
+        {
+            item = new EstimateMediaItem { LinkId = link.Id, Kind = "design", SourceId = sourceId,
+                CapturedAt = record.ConsentedAt };
+            db.Add(item);
+            await db.SaveChangesAsync();
+        }
+
+        await estimateMediaStorage.SaveAsync(item, new MediaBytes(bytes, "image/png", "png"), CancellationToken.None);
+        await transaction.CommitAsync();
     }
 
     private async Task<SavedInputs> LoadAsync(ClaimsPrincipal user, Context key)
@@ -377,7 +423,7 @@ public sealed class DeckPreviewService(
         new(record.Id, record.PhotoId, record.InputSignature, record.State, record.Message, record.CanReconcile,
             record.GatewayJobId is not null, record.ConsentedAt, record.ReviewedAt,
             record.State == "Succeeded" && File.Exists(OutputPath(directory, record.Id)),
-            record.PreviousId, record.Comment);
+            record.PreviousId, record.Comment, record.QueueHousecallProImage);
     private static bool IsTransportFailure(Exception ex) =>
         ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException;
     private static PreviewException Unavailable() => new("This estimate, photo, or preview is unavailable.");
@@ -393,6 +439,7 @@ public sealed class DeckPreviewService(
         public bool CanReconcile { get; set; } = true;
         public string? GatewayJobId { get; set; }
         public string? OutputObjectId { get; set; }
+        public bool QueueHousecallProImage { get; set; }
         public DateTimeOffset? ReviewedAt { get; set; }
         public string? ReviewedBy { get; set; }
     }
@@ -400,7 +447,7 @@ public sealed class DeckPreviewService(
     public sealed record Context(int QuoteId, int VersionId, int TaskId, Guid OptionId);
     public sealed record Preview(Guid Id, int PhotoId, string InputSignature, string State, string? Message,
         bool CanReconcile, bool HasGatewayJob, DateTimeOffset ConsentedAt, DateTimeOffset? ReviewedAt, bool HasImage,
-        Guid? PreviousId, string? Comment);
+        Guid? PreviousId, string? Comment, bool PendingHousecallProQueue);
     public enum Action { Refresh, Cancel, Reconcile, Review }
     public sealed class PreviewException(string message) : Exception(message) { }
 }

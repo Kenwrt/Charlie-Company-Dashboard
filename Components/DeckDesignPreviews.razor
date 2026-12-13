@@ -99,9 +99,14 @@
             {
                 <p class="text-warning">Outdated. The saved design inputs changed.</p>
             }
-            @if (preview.HasGatewayJob && (preview.State is "Queued" or "Running" || preview.State == "Succeeded" && !preview.HasImage))
+            @if (preview.HasGatewayJob && (preview.State is "Queued" or "Running"
+                || preview.State == "Succeeded" && (!preview.HasImage || (!outdated && preview.PendingHousecallProQueue))))
             {
                 <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => UpdateAsync(preview, PreviewAction.Refresh)">Refresh status</button>
+            }
+            @if (preview.State == "Succeeded" && preview.HasImage && !outdated && preview.PendingHousecallProQueue)
+            {
+                <p class="small">Refresh status to queue this image for Housecall Pro.</p>
             }
             @if (preview.State is "Queued" or "Running")
             {

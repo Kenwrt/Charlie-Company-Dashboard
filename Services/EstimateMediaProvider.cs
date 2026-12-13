@@ -138,7 +138,8 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
     {
         var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(new[] { link.CompanyId, link.EstimateId, option, link.ProjectId, kind, source })))).ToLowerInvariant();
-        return $"ccd-companycam-{digest[..32]}.{extension}";
+        var sourceName = kind == "design" ? "centcom" : "companycam";
+        return $"ccd-{sourceName}-{digest[..32]}.{extension}";
     }
 
     private async Task<JsonElement> HousecallAsync(string company, HttpMethod method, string path,
