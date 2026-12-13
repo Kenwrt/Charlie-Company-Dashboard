@@ -10,15 +10,23 @@
     <h1>Friday Operations Report</h1>
     @if (access is null)
     {
-        <p>Nashville reporting requires an active operation assignment or administrator access.</p>
+        <p>Friday reporting requires an active local-operation assignment or administrator access.</p>
     }
     else
     {
         <p>@access.Operation.EffectiveDisplayName</p>
-        @if (payees.Count == 0) { <p>No Operations Manager is assigned to Nashville.</p> }
+        @if (payees.Count == 0) { <p>No Operations Manager is assigned to this operation.</p> }
         <EditForm Model="report" OnSubmit="LoadAsync">
             <fieldset disabled="@busy" class="row g-3 mb-3">
-                <label class="col-md-4">Operations Manager
+                <label class="col-md-3">Local operation
+                    <select class="form-select" @bind="operationId" @bind:after="SwitchOperationAsync">
+                        @foreach (var operation in operations)
+                        {
+                            <option value="@operation.Id">@operation.EffectiveDisplayName</option>
+                        }
+                    </select>
+                </label>
+                <label class="col-md-3">Operations Manager
                     <InputSelect class="form-select" @bind-Value="payee">
                         @foreach (var item in payees)
                         {
@@ -26,15 +34,15 @@
                         }
                     </InputSelect>
                 </label>
-                <label class="col-md-4">Week ending Friday
+                <label class="col-md-3">Week ending Friday
                     <InputDate class="form-control" @bind-Value="friday" />
                 </label>
-                <div class="col-md-4 align-self-end"><button class="btn btn-secondary" type="submit">Load report</button></div>
+                <div class="col-md-3 align-self-end"><button class="btn btn-secondary" type="submit">Load report</button></div>
             </fieldset>
         </EditForm>
-        @if (loaded is { } selection && selection == (payee, friday))
+        @if (loaded is { } selection && selection == (operationId, payee, friday))
         {
-            <p>Use Nashville activity only. Enter a note when a figure is unavailable. Use the notes to identify jobs worked, explain gaps, or record a follow-up.</p>
+            <p>Use activity for the selected local operation. Enter a note when a figure is unavailable. Use the notes to identify jobs worked, explain gaps, or record a follow-up.</p>
             <EditForm Model="report" OnValidSubmit="SubmitAsync">
                 <fieldset disabled="@(busy || access.CanApprove)">
                     <div class="table-responsive">
@@ -68,9 +76,9 @@
             </EditForm>
             <section class="mt-4" aria-labelledby="companycam-evidence-heading">
                 <h2 id="companycam-evidence-heading">CompanyCam evidence</h2>
-                @if (!CompanyCam.IsConfigured)
+                @if (!companyCamConfigured)
                 {
-                    <p>The read-only Nashville connection is awaiting configuration.</p>
+                    <p>The read-only CompanyCam connection is awaiting configuration for this operation.</p>
                 }
                 else if (!access.CanApprove)
                 {
@@ -122,6 +130,9 @@
 
 @code {
     private ReportingAccess? access;
+    private IReadOnlyList<LocalOperation> operations = [];
+    private int operationId;
+    private bool companyCamConfigured;
     private IReadOnlyList<ReportingPayee> payees = [];
     private IReadOnlyList<OperationsReportEntry> rows = [];
     private FridayReport report = new();
@@ -129,26 +140,40 @@
     private string payee = "";
     private string companyCamJobNumbers = "";
     private DateOnly friday;
-    private (string Payee, DateOnly Friday)? loaded;
+    private (int OperationId, string Payee, DateOnly Friday)? loaded;
     private bool busy;
     private string? message;
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => RunAsync(async () =>
     {
-        await RunAsync(async () =>
-        {
-            access = await Reports.GetAccessAsync();
-            if (access is null)
-                return;
+        operations = await Reports.GetWeeklyOperationsAsync();
+        operationId = (operations.FirstOrDefault(operation => operation.Slug == "nashville")
+            ?? operations.FirstOrDefault())?.Id ?? 0;
+        if (operationId > 0)
+            await LoadOperationAsync();
+    });
 
-            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
-                DateTimeOffset.UtcNow, access.Operation.TimeZone).DateTime);
-            friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7);
-            payees = await Reports.GetPayeesAsync();
-            payee = payees.FirstOrDefault()?.Id ?? "";
-            if (payee.Length > 0)
-                await ReloadAsync();
-        });
+    private Task SwitchOperationAsync() => RunAsync(LoadOperationAsync);
+
+    private async Task LoadOperationAsync()
+    {
+        loaded = null;
+        report = new FridayReport();
+        rows = [];
+        previous = null;
+        companyCamJobNumbers = "";
+        access = await Reports.GetAccessAsync(operationId);
+        if (access is null)
+            return;
+
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+            DateTimeOffset.UtcNow, access.Operation.TimeZone).DateTime);
+        friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7);
+        companyCamConfigured = await CompanyCam.IsConfiguredAsync(operationId);
+        payees = await Reports.GetPayeesAsync(operationId);
+        payee = payees.FirstOrDefault()?.Id ?? "";
+        if (payee.Length > 0)
+            await ReloadAsync();
     }
 
     private Task LoadAsync() => RunAsync(ReloadAsync);
@@ -159,11 +184,11 @@
         if (friday.DayOfWeek != DayOfWeek.Friday || friday.Year < 2026)
             throw new ReportingException("Select a Friday from 2026 or later.");
 
-        rows = await Reports.ReadAsync(payee, friday);
-        previous = Latest(await Reports.ReadAsync(payee, friday.AddDays(-7)));
+        rows = await Reports.ReadAsync(payee, friday, operationId);
+        previous = Latest(await Reports.ReadAsync(payee, friday.AddDays(-7), operationId));
         report = Latest(rows) ?? new FridayReport();
         LoadCompanyCamJobNumbers();
-        loaded = (payee, friday);
+        loaded = (operationId, payee, friday);
     }
 
     private static FridayReport? Latest(IEnumerable<OperationsReportEntry> entries)
@@ -188,19 +213,19 @@
 
     private Task ReadCompanyCamAsync() => RunAsync(async () =>
     {
-        if (loaded != (payee, friday) || access is null || access.CanApprove)
+        if (loaded != (operationId, payee, friday) || access is null || access.CanApprove)
             return;
 
-        report.CompanyCamEvidence = await CompanyCam.ReadAsync(friday, companyCamJobNumbers);
+        report.CompanyCamEvidence = await CompanyCam.ReadAsync(friday, companyCamJobNumbers, operationId);
         message = "CompanyCam evidence read. Submit the report to save these counts.";
     });
 
     private Task SubmitAsync() => RunAsync(async () =>
     {
-        if (loaded != (payee, friday))
+        if (loaded != (operationId, payee, friday))
             return;
 
-        await Reports.SubmitWeeklyAsync(friday, report, rows.LastOrDefault()?.Revision ?? 0);
+        await Reports.SubmitWeeklyAsync(friday, report, rows.LastOrDefault()?.Revision ?? 0, operationId);
         await ReloadAsync();
         message = "Friday report submitted.";
     });

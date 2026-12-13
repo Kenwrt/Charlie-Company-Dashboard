@@ -50,6 +50,57 @@ namespace CharleyCompany.Dashboard.Web.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CompanyCamAccount", b =>
+                {
+                    b.Property<string>("Id").HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("ProtectedKey").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.ToTable("CompanyCamAccounts", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaLink", b =>
+                {
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer"));
+                    b.Property<int>("LocalOperationId").HasColumnType("integer");
+                    b.Property<int>("QuoteId").HasColumnType("integer");
+                    b.Property<string>("CompanyId").IsRequired().HasColumnType("text");
+                    b.Property<string>("EstimateId").IsRequired().HasColumnType("text");
+                    b.Property<string>("ProjectId").HasColumnType("text");
+                    b.Property<string>("OptionId").HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.Property<string>("Issue").HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("LocalOperationId", "EstimateId").IsUnique();
+                    b.HasIndex("QuoteId").IsUnique();
+                    b.ToTable("EstimateMediaLinks", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaItem", b =>
+                {
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer"));
+                    b.Property<int>("LinkId").HasColumnType("integer");
+                    b.Property<string>("SourceId").IsRequired().HasColumnType("text");
+                    b.Property<string>("Kind").IsRequired().HasColumnType("text");
+                    b.Property<DateTimeOffset>("CapturedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("TargetOptionId").HasColumnType("text");
+                    b.Property<string>("Filename").HasColumnType("text");
+                    b.Property<string>("AttachmentId").HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("LinkId", "Kind", "SourceId").IsUnique();
+                    b.ToTable("EstimateMediaItems", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaItem", b =>
+                {
+                    b.HasOne("CharleyCompany.Dashboard.Web.Data.EstimateMediaLink", "Link")
+                        .WithMany("Media").HasForeignKey("LinkId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.Navigation("Link");
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaLink", b => b.Navigation("Media"));
+
             modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.ApplicationUser", b =>
                 {
                     b.Property<string>("Id")
@@ -4501,6 +4552,57 @@ namespace CharleyCompany.Dashboard.Web.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CompanyCamAccount", b =>
+                {
+                    b.Property<string>("Id").HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("ProtectedKey").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.ToTable("CompanyCamAccounts", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaLink", b =>
+                {
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer"));
+                    b.Property<int>("LocalOperationId").HasColumnType("integer");
+                    b.Property<int>("QuoteId").HasColumnType("integer");
+                    b.Property<string>("CompanyId").IsRequired().HasColumnType("text");
+                    b.Property<string>("EstimateId").IsRequired().HasColumnType("text");
+                    b.Property<string>("ProjectId").HasColumnType("text");
+                    b.Property<string>("OptionId").HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.Property<string>("Issue").HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("LocalOperationId", "EstimateId").IsUnique();
+                    b.HasIndex("QuoteId").IsUnique();
+                    b.ToTable("EstimateMediaLinks", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaItem", b =>
+                {
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer"));
+                    b.Property<int>("LinkId").HasColumnType("integer");
+                    b.Property<string>("SourceId").IsRequired().HasColumnType("text");
+                    b.Property<string>("Kind").IsRequired().HasColumnType("text");
+                    b.Property<DateTimeOffset>("CapturedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("TargetOptionId").HasColumnType("text");
+                    b.Property<string>("Filename").HasColumnType("text");
+                    b.Property<string>("AttachmentId").HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("LinkId", "Kind", "SourceId").IsUnique();
+                    b.ToTable("EstimateMediaItems", (string)null);
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaItem", b =>
+                {
+                    b.HasOne("CharleyCompany.Dashboard.Web.Data.EstimateMediaLink", "Link")
+                        .WithMany("Media").HasForeignKey("LinkId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.Navigation("Link");
+                });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.EstimateMediaLink", b => b.Navigation("Media"));
 
             modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.ApplicationUser", b =>
                 {

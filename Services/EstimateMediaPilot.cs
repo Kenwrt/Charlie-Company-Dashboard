@@ -1,0 +1,223 @@
+using System.Text.Json;
+using CharleyCompany.Dashboard.Web.Data;
+using CharleyCompany.Dashboard.Web.Options;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using static CharleyCompany.Dashboard.Web.Services.EstimateMediaProvider;
+
+namespace CharleyCompany.Dashboard.Web.Services;
+
+public sealed class EstimateMediaPilot(
+    IDbContextFactory<ApplicationDbContext> database,
+    EstimateMediaProvider provider,
+    IOptions<EstimateMediaPilotOptions> options,
+    ILogger<EstimateMediaPilot> logger) : BackgroundService
+{
+    public const string OperationSlug = "murfreesboro";
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!options.Value.Enabled || options.Value.StartAfterUtc is not { } start ||
+            string.IsNullOrWhiteSpace(options.Value.SharedCompanyCamAccountId))
+            return;
+
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(2));
+        do
+        {
+            try { await RunAsync(start, stoppingToken); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                logger.LogWarning("Estimate media pilot cycle failed ({FailureType}).", ex.GetType().Name);
+            }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    internal async Task RunAsync(DateTimeOffset start, CancellationToken ct)
+    {
+        await using var db = await database.CreateDbContextAsync(ct);
+        var operation = await db.LocalOperations.AsNoTracking()
+            .SingleOrDefaultAsync(row => row.IsActive && row.Slug == OperationSlug, ct);
+        if (operation?.HousecallProLocationId is not { Length: > 0 } company)
+            return;
+
+        await provider.VerifyCompanyCamAccountAsync(ct);
+        var candidates = await db.HousecallProEstimates.AsNoTracking().Where(row =>
+                row.LocalOperationId == operation.Id && row.EstimateDate >= start && row.EstimateNumber != null &&
+                !db.Set<EstimateMediaLink>().Any(link => link.LocalOperationId == operation.Id && link.EstimateId == row.ExternalId))
+            .OrderBy(row => row.EstimateDate).Take(25).ToListAsync(ct);
+        foreach (var candidate in candidates)
+            await RegisterAsync(operation, company, candidate, ct);
+
+        var ids = await db.Set<EstimateMediaLink>().AsNoTracking()
+            .Where(row => row.LocalOperationId == operation.Id && row.CompanyId == company)
+            .OrderBy(row => row.Id).Select(row => row.Id).ToListAsync(ct);
+        foreach (var id in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+            try { await SyncAsync(id, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Estimate media pilot link {LinkId} could not sync ({FailureType}).", id, ex.GetType().Name);
+                await db.Set<EstimateMediaLink>().Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue,
+                        ex is PilotMediaException ? ex.Message : "Provider response unavailable. CCD will check again."), ct);
+            }
+        }
+    }
+
+    private async Task RegisterAsync(LocalOperation operation, string company, HousecallProEstimate candidate, CancellationToken ct)
+    {
+        await using var db = await database.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (await db.Set<EstimateMediaLink>().AnyAsync(row => row.LocalOperationId == operation.Id &&
+            row.EstimateId == candidate.ExternalId, ct))
+            return;
+        var quotes = await db.Set<QuoteCase>().Where(row => row.LocalOperationId == operation.Id &&
+            row.HousecallProQuoteId == candidate.ExternalId).OrderBy(row => row.Id).Take(2).ToListAsync(ct);
+        if (quotes.Count > 1)
+        {
+            logger.LogWarning("Estimate media pilot found duplicate CCD workspaces in operation {OperationId}.", operation.Id);
+            return;
+        }
+        var quote = quotes.SingleOrDefault();
+        if (quote is null)
+        {
+            quote = new QuoteCase
+            {
+                LocalOperationId = operation.Id, HousecallProQuoteId = candidate.ExternalId,
+                HousecallProEstimateNumber = candidate.EstimateNumber, CustomerName = candidate.CustomerName,
+                CustomerAddress = candidate.CustomerAddress, WorkDescription = "Estimate workspace created from Housecall Pro."
+            };
+            quote.Versions.Add(new QuoteVersion { OptionsJson = new EstimateOptions().Write() });
+            db.Add(quote);
+            await db.SaveChangesAsync(ct);
+        }
+
+        db.Add(new EstimateMediaLink { LocalOperationId = operation.Id, CompanyId = company,
+            QuoteId = quote.Id, EstimateId = candidate.ExternalId });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private async Task SyncAsync(int id, CancellationToken ct)
+    {
+        await using var db = await database.CreateDbContextAsync(ct);
+        var link = await db.Set<EstimateMediaLink>().AsNoTracking().SingleAsync(row => row.Id == id, ct);
+        var quote = await db.Set<QuoteCase>().AsNoTracking().SingleOrDefaultAsync(row =>
+            row.Id == link.QuoteId && row.LocalOperationId == link.LocalOperationId && row.HousecallProQuoteId == link.EstimateId, ct);
+        if (quote is null) return;
+
+        var estimate = await provider.EstimateAsync(link.CompanyId, link.EstimateId, ct);
+        if (link.ProjectId is null)
+        {
+            if (link.State == "Creating")
+                throw new PilotMediaException("Project creation needs review before another attempt can be made.");
+            var customer = Text(Property(estimate, "customer"), "display_name") ??
+                string.Join(" ", new[] { Text(Property(estimate, "customer"), "first_name"),
+                    Text(Property(estimate, "customer"), "last_name") }.Where(value => value is not null));
+            var number = Text(estimate, "estimate_number");
+            var address = Property(estimate, "address");
+            if (string.IsNullOrWhiteSpace(customer) || string.IsNullOrWhiteSpace(number) ||
+                string.IsNullOrWhiteSpace(Text(address, "street") ?? Text(address, "street_line_1")) ||
+                string.IsNullOrWhiteSpace(Text(address, "city")) || string.IsNullOrWhiteSpace(Text(address, "state")))
+                throw new PilotMediaException("Housecall Pro must supply a customer, estimate number, and complete service address.");
+
+            if (await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.State == "Pending")
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, "Creating"), ct) != 1) return;
+
+            link.ProjectId = await provider.CreateProjectAsync(estimate, $"{customer} · Estimate #{number}", ct);
+            await db.Set<EstimateMediaLink>().Where(row => row.Id == id).ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.ProjectId, link.ProjectId).SetProperty(row => row.State, "Unlabeled"), ct);
+        }
+
+        if (link.State != "Ready")
+        {
+            await provider.SaveSourceAsync(link, ct);
+            await db.Set<EstimateMediaLink>().Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, "Ready").SetProperty(row => row.Issue, (string?)null), ct);
+            await db.Set<QuoteCase>().Where(row => row.Id == quote.Id && row.LocalOperationId == link.LocalOperationId)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.CompanyCamProjectId, link.ProjectId), ct);
+        }
+
+        var sources = (await provider.ReadMediaAsync(link.ProjectId, "photos", ct))
+            .Concat(await provider.ReadMediaAsync(link.ProjectId, "videos", ct))
+            .DistinctBy(row => (row.Kind, row.Id)).ToArray();
+        var existing = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id).ToListAsync(ct);
+        var known = existing.Select(row => (row.Kind, row.SourceId)).ToHashSet();
+        foreach (var source in sources.Where(row => !known.Contains((row.Kind, row.Id))))
+            db.Add(new EstimateMediaItem { LinkId = id, Kind = source.Kind, SourceId = source.Id, CapturedAt = source.CapturedAt });
+        await db.SaveChangesAsync(ct);
+
+        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id && row.State != "Posted").ToListAsync(ct);
+        var lookup = sources.ToDictionary(row => (row.Kind, row.Id));
+        foreach (var row in rows)
+            await DeliverAsync(db, link, estimate, row, lookup.GetValueOrDefault((row.Kind, row.SourceId)), ct);
+        await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.Issue != null)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue, (string?)null), ct);
+    }
+
+    private async Task DeliverAsync(ApplicationDbContext db, EstimateMediaLink link, JsonElement estimate,
+        EstimateMediaItem row, SourceMedia? source, CancellationToken ct)
+    {
+        var selected = PickOption(estimate, row.TargetOptionId);
+        if (selected is null) return;
+        var optionId = Text(selected.Value, "id")!;
+        var entry = db.Set<EstimateMediaItem>().Where(item => item.Id == row.Id);
+        if (row.State == "Sending")
+        {
+            await ReconcileAsync(db, link, row.Id, row.TargetOptionId!, row.Filename!, ct);
+            return;
+        }
+        if (source is null || row.State != "Pending") return;
+        var media = await provider.DownloadAsync(source, ct);
+        var fileName = Filename(link, optionId, row.Kind, row.SourceId, media.Extension);
+        var current = await provider.EstimateAsync(link.CompanyId, link.EstimateId, ct);
+        var currentOption = PickOption(current, row.TargetOptionId);
+        if (currentOption is null || Text(currentOption.Value, "id") != optionId) return;
+        var prior = FindAttachment(currentOption.Value, fileName);
+        if (prior is not null)
+        {
+            await entry.Where(item => item.State == "Pending" && item.TargetOptionId == row.TargetOptionId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, "Posted")
+                    .SetProperty(item => item.TargetOptionId, optionId).SetProperty(item => item.Filename, fileName)
+                    .SetProperty(item => item.AttachmentId, prior), ct);
+            return;
+        }
+
+        // Commit the target and deterministic filename before the external request.
+        // After an ambiguous failure, read back this target without issuing a second POST.
+        if (await entry.Where(item => item.State == "Pending" && item.TargetOptionId == row.TargetOptionId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, "Sending")
+                .SetProperty(item => item.TargetOptionId, optionId).SetProperty(item => item.Filename, fileName), ct) != 1) return;
+        await provider.UploadAsync(link, optionId, fileName, media, ct);
+        await ReconcileAsync(db, link, row.Id, optionId, fileName, ct);
+    }
+
+    private async Task ReconcileAsync(ApplicationDbContext db, EstimateMediaLink link, int itemId, string option,
+        string filename, CancellationToken ct)
+    {
+        var readBack = await provider.EstimateAsync(link.CompanyId, link.EstimateId, ct);
+        var target = PickOption(readBack, option);
+        var attachment = target.HasValue ? FindAttachment(target.Value, filename) : null;
+        if (attachment is not null)
+            await db.Set<EstimateMediaItem>().Where(row => row.Id == itemId && row.State == "Sending")
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, "Posted")
+                    .SetProperty(row => row.AttachmentId, attachment), ct);
+    }
+
+    internal static JsonElement? PickOption(JsonElement estimate, string? selected)
+    {
+        var options = Array(estimate, "options");
+        var matching = selected is null ? options : options.Where(row => Text(row, "id") == selected).ToArray();
+        return matching.Length == 1 && !string.IsNullOrWhiteSpace(Text(matching[0], "id")) &&
+            Property(matching[0], "attachments").ValueKind == JsonValueKind.Array ? matching[0] : null;
+    }
+
+    internal static string? FindAttachment(JsonElement option, string filename)
+    {
+        var matches = Array(option, "attachments").Where(row => Text(row, "file_name") == filename).ToArray();
+        if (matches.Length > 1) throw new PilotMediaException("Multiple copies of a pilot attachment need review.");
+        return matches.Length == 1 ? Text(matches[0], "id") : null;
+    }
+}

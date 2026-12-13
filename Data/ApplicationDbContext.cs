@@ -18,6 +18,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<LocalOperation> LocalOperations => Set<LocalOperation>();
     public DbSet<UserLocalOperation> UserLocalOperations => Set<UserLocalOperation>();
     public DbSet<OperationIntegration> OperationIntegrations => Set<OperationIntegration>();
+    public DbSet<CompanyCamAccount> CompanyCamAccounts => Set<CompanyCamAccount>();
     public DbSet<SupplyVendor> SupplyVendors => Set<SupplyVendor>();
     public DbSet<PayableInvoice> PayableInvoices => Set<PayableInvoice>();
     public DbSet<VendorCredit> VendorCredits => Set<VendorCredit>();
@@ -75,6 +76,17 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<EstimateMediaLink>(entry =>
+        {
+            entry.ToTable("EstimateMediaLinks");
+            entry.HasIndex(row => new { row.LocalOperationId, row.EstimateId }).IsUnique();
+            entry.HasIndex(row => row.QuoteId).IsUnique();
+        });
+        builder.Entity<EstimateMediaItem>(entry =>
+        {
+            entry.ToTable("EstimateMediaItems");
+            entry.HasIndex(row => new { row.LinkId, row.Kind, row.SourceId }).IsUnique();
+        });
         builder.Entity<OperationsReportEntry>(entry =>
         {
             entry.ToTable("OperationsReportEntries");

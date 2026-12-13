@@ -1,0 +1,148 @@
+@using CharleyCompany.Dashboard.Web.Services
+@inject EstimateMediaWorkspaceService Media
+@inject AuthenticationStateProvider Authentication
+@inject ILogger<EstimateMediaPanel> Logger
+
+<details class="border rounded p-3 my-3">
+    <summary class="fw-semibold">@(TaskId is null ? "Photos & Videos" : "Choose CompanyCam design photos")</summary>
+    <button type="button" class="btn btn-outline-secondary my-2" disabled="@busy" @onclick="LoadAsync">
+        @(loaded ? "Refresh media" : "Load CompanyCam media")
+    </button>
+    @if (loaded && view is null)
+    {
+        <p>CompanyCam media has not been linked to this estimate.</p>
+    }
+    @if (view is { } state)
+    {
+        @if (state.ProjectId is not null)
+        {
+            <p><a href="@($"https://app.companycam.com/projects/{Uri.EscapeDataString(state.ProjectId)}")">Open CompanyCam project</a></p>
+        }
+        @if (state.Issue is not null)
+        {
+            <p class="text-warning">@state.Issue</p>
+        }
+        @if (state.Media.Count == 0)
+        {
+            <p>No media has been imported yet.</p>
+        }
+        @if (TaskId.HasValue && state.Media.Any(item => item.Kind == "photo"))
+        {
+            <p>Choose up to two photos. Each becomes available as a primary overview in Design Previews, which renders one photo per request.</p>
+        }
+        <div class="row g-3">
+            @foreach (var item in state.Media.Where(item => TaskId is null || item.Kind == "photo"))
+            {
+                var url = $"/estimate-media/{QuoteId}/{item.Id}";
+                <div class="col-lg-4 col-md-6" @key="item.Id">
+                    @if (item.Kind == "photo")
+                    {
+                        <a href="@url"><img src="@url" class="img-fluid rounded" loading="lazy" alt="CompanyCam estimate photo" /></a>
+                    }
+                    else
+                    {
+                        <video class="w-100 rounded" controls preload="none" src="@url"></video>
+                    }
+                    <p class="small mt-2">Captured @item.CapturedAt.ToString("yyyy-MM-dd HH:mm 'UTC'")</p>
+                    @if (TaskId.HasValue)
+                    {
+                        <label><input type="checkbox" disabled="@(busy || selection.Count >= 2 && !selection.Contains(item.Id))"
+                                      checked="@selection.Contains(item.Id)" @onchange="args => Select(item.Id, args)" /> Use for design</label>
+                    }
+                    else
+                    {
+                        <p class="small">@DeliveryLabel(item.State)</p>
+                        @if (item.State == "Pending" && state.CanSend && state.Options.Count > 1)
+                        {
+                            <label class="d-block">Housecall Pro option
+                                <select class="form-select" value="@item.OptionId" disabled="@busy"
+                                        @onchange="args => SetOptionAsync(item.Id, args)">
+                                    <option value="">Choose an option</option>
+                                    @foreach (var option in state.Options)
+                                    {
+                                        <option value="@option.Id">@option.Name</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                    }
+                </div>
+            }
+        </div>
+        @if (TaskId.HasValue && state.Media.Any(item => item.Kind == "photo"))
+        {
+            <button type="button" class="btn btn-primary mt-3" disabled="@(busy || selection.Count == 0)" @onclick="ImportAsync">
+                Add selected photos to Design Previews
+            </button>
+        }
+    }
+    @if (message is not null)
+    {
+        <p class="alert alert-info mt-2" role="status">@message</p>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public int QuoteId { get; set; }
+    [Parameter] public int? TaskId { get; set; }
+    [Parameter] public int VersionId { get; set; }
+    [Parameter] public EventCallback PhotosImported { get; set; }
+
+    private readonly HashSet<int> selection = [];
+    private EstimateMediaView? view;
+    private bool loaded;
+    private bool busy;
+    private string? message;
+
+    private Task LoadAsync() => RunAsync(async user =>
+    {
+        view = await Media.ReadAsync(user, QuoteId);
+        selection.Clear();
+        loaded = true;
+    });
+
+    private void Select(int id, ChangeEventArgs args)
+    {
+        if (args.Value is true && selection.Count < 2) selection.Add(id);
+        else selection.Remove(id);
+    }
+
+    private Task SetOptionAsync(int id, ChangeEventArgs args) => RunAsync(async user =>
+    {
+        if (args.Value is not string { Length: > 0 } option) return;
+        await Media.SelectOptionAsync(user, QuoteId, id, option);
+        view = await Media.ReadAsync(user, QuoteId);
+        message = "Option selected. CCD will verify and post the attachment on its next sync.";
+    });
+
+    private Task ImportAsync() => RunAsync(async user =>
+    {
+        if (TaskId is not int task) return;
+        var count = await Media.ImportDesignPhotosAsync(user, QuoteId, VersionId, task, selection.ToArray());
+        selection.Clear();
+        message = count > 0 ? $"Added {count} CompanyCam photo(s) to this design task." : "The selected photos are already available.";
+        await PhotosImported.InvokeAsync();
+    });
+
+    private static string DeliveryLabel(string state) => state switch
+    {
+        "Posted" => "Posted to Housecall Pro",
+        "Sending" => "Awaiting Housecall Pro confirmation",
+        _ => "Available in CCD · awaiting Housecall Pro upload"
+    };
+
+    private async Task RunAsync(Func<System.Security.Claims.ClaimsPrincipal, Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        message = null;
+        try { await action((await Authentication.GetAuthenticationStateAsync()).User); }
+        catch (PilotMediaException ex) { message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Estimate media workspace action failed ({FailureType}).", ex.GetType().Name);
+            message = "The media action did not complete. Refresh and try again.";
+        }
+        finally { busy = false; }
+    }
+}

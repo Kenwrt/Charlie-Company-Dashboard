@@ -28,7 +28,7 @@ public sealed class OperationsReportingService(
     private const string AgreementRules = "Version 3.0 §§5–6 and Exhibit B";
     private static readonly DateOnly EffectiveDate = new(2026, 12, 1);
 
-    public async Task<ReportingAccess?> GetAccessAsync()
+    public async Task<ReportingAccess?> GetAccessAsync(int? operationId = null)
     {
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var actor = user.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -38,13 +38,22 @@ public sealed class OperationsReportingService(
             return null;
 
         var operation = (await operationAccess.GetAccessibleOperationsAsync(user))
-            .SingleOrDefault(item => item.Slug.Equals(PilotOperation, StringComparison.OrdinalIgnoreCase));
+            .SingleOrDefault(item => operationId.HasValue ? item.Id == operationId.Value
+                : item.Slug.Equals(PilotOperation, StringComparison.OrdinalIgnoreCase));
         return operation is null ? null : new ReportingAccess(operation, actor, canApprove);
     }
 
-    public async Task<IReadOnlyList<ReportingPayee>> GetPayeesAsync()
+    public async Task<IReadOnlyList<LocalOperation>> GetWeeklyOperationsAsync()
     {
-        var access = await RequireAccessAsync();
+        var user = (await authentication.GetAuthenticationStateAsync()).User;
+        if (!(user.IsInRole(ApplicationRoles.Administrator) || user.IsInRole(ApplicationRoles.OperationsManager)))
+            return [];
+        return await operationAccess.GetAccessibleOperationsAsync(user);
+    }
+
+    public async Task<IReadOnlyList<ReportingPayee>> GetPayeesAsync(int? operationId = null)
+    {
+        var access = await RequireAccessAsync(operationId);
         if (!access.CanApprove)
             return [new ReportingPayee(access.ActorId, "My records")];
 
@@ -64,12 +73,14 @@ public sealed class OperationsReportingService(
         return users;
     }
 
-    public async Task<IReadOnlyList<OperationsReportEntry>> ReadAsync(string payee, DateOnly period)
+    public async Task<IReadOnlyList<OperationsReportEntry>> ReadAsync(string payee, DateOnly period, int? weeklyOperationId = null)
     {
-        var access = await RequireAccessAsync();
+        var access = await RequireAccessAsync(weeklyOperationId);
         await using var db = await database.CreateDbContextAsync();
         await EnsurePayeeAsync(db, access, payee);
         var rows = await Stream(db, access, payee, period).AsNoTracking().OrderBy(row => row.Revision).ToListAsync();
+        if (weeklyOperationId.HasValue)
+            return rows.Where(row => row.Kind == Weekly).ToList();
         if (access.CanApprove)
             return rows;
 
@@ -83,13 +94,15 @@ public sealed class OperationsReportingService(
         }).ToList();
     }
 
-    public async Task SubmitWeeklyAsync(DateOnly friday, FridayReport report, int expectedRevision)
+    public async Task SubmitWeeklyAsync(DateOnly friday, FridayReport report, int expectedRevision, int? operationId = null)
     {
-        var access = await RequireAccessAsync();
+        var access = await RequireAccessAsync(operationId);
         Require(!access.CanApprove, "An assigned Operations Manager submits their own report.");
         Require(friday.DayOfWeek == DayOfWeek.Friday && friday <= Today(access).AddDays(7),
             "Enter a Friday for the reporting week.");
-        Require(report.CompanyCamEvidence is null || report.CompanyCamEvidence.Friday == friday,
+        Require(report.CompanyCamEvidence is null || (report.CompanyCamEvidence.Friday == friday &&
+                (report.CompanyCamEvidence.LocalOperationId == access.Operation.Id ||
+                 report.CompanyCamEvidence.LocalOperationId is null && access.Operation.Slug == PilotOperation)),
             "CompanyCam evidence must be read for this reporting week.");
         Require(report.Metrics.Length == FridayReport.Definitions.Length &&
             report.Metrics.All(metric => (metric.Actual is >= 0 and <= 100000000 || metric.Actual is null && ValidText(metric.Notes, 500)) &&
@@ -99,7 +112,9 @@ public sealed class OperationsReportingService(
             && (report.ExpiringEstimates?.Length ?? 0) <= 4000 && (report.OperationsNotes?.Length ?? 0) <= 4000,
             "Enter next actions and source references within the field limits.");
         await using var db = await database.CreateDbContextAsync();
-        var rows = await LoadForWriteAsync(db, access, access.ActorId, friday, expectedRevision);
+        var rows = await Stream(db, access, access.ActorId, friday).AsNoTracking().OrderBy(row => row.Revision).ToListAsync();
+        var comparable = operationId.HasValue ? rows.LastOrDefault(row => row.Kind == Weekly) : rows.LastOrDefault();
+        Require((comparable?.Revision ?? 0) == expectedRevision, "This report changed. Reload before submitting again.");
         await AppendAsync(db, access, access.ActorId, friday, rows, Weekly, report);
     }
 
@@ -281,8 +296,8 @@ public sealed class OperationsReportingService(
     public static bool IsHeld(IReadOnlyList<OperationsReportEntry> rows, Guid id) =>
         rows.Where(row => row.Kind == Review).Select(ReadDetails<LineReview>).LastOrDefault(review => review.LineId == id)?.Held == true;
 
-    private async Task<ReportingAccess> RequireAccessAsync() =>
-        await GetAccessAsync() ?? throw new ReportingException("You do not have access to Nashville operations reporting.");
+    private async Task<ReportingAccess> RequireAccessAsync(int? operationId = null) =>
+        await GetAccessAsync(operationId) ?? throw new ReportingException("You do not have access to reporting for this local operation.");
 
     private async Task<ReportingAccess> RequireAccountingAsync(DateOnly month)
     {

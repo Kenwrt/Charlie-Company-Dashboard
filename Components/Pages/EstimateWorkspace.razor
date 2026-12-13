@@ -56,6 +56,11 @@ else
             <div class="alert alert-info">@message</div>
         }
 
+        @if (quote.LocalOperation.Slug == EstimateMediaPilot.OperationSlug)
+        {
+            <EstimateMediaPanel @key="QuoteId" QuoteId="QuoteId" />
+        }
+
         <section class="activity-panel estimate-customer-panel">
             <p class="eyebrow">On-site inspection</p>
             <div class="row g-4">
@@ -267,6 +272,10 @@ else
                                 {
                                     var revision = DeckPreviewService.Signature(version.OptionsJson);
                                     var previewKey = (version.Id, revision, DeckPreviewService.Signature(DeckPreviewService.Design(task, taskOption)));
+                                    @if (quote.LocalOperation.Slug == EstimateMediaPilot.OperationSlug && version.Status == "Draft" && version.ApprovedAt is null)
+                                    {
+                                        <EstimateMediaPanel QuoteId="QuoteId" TaskId="task.Id" VersionId="version.Id" PhotosImported="ReloadAsync" />
+                                    }
                                     <DeckDesignPreviews @key="previewKey" QuoteId="QuoteId" VersionId="version.Id"
                                         Revision="@revision" TaskItem="task" Option="taskOption"
                                         Editable="@(version.Status == "Draft" && version.ApprovedAt is null)" />

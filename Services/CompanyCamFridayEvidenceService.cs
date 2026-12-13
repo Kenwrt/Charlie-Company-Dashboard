@@ -14,19 +14,33 @@ public sealed class CompanyCamFridayEvidenceService(
     OperationsReportingService reports,
     HousecallProDataService housecallPro,
     IDbContextFactory<ApplicationDbContext> database,
-    ILogger<CompanyCamFridayEvidenceService> logger)
+    ILogger<CompanyCamFridayEvidenceService> logger,
+    CompanyCamConnectionService? connections = null)
 {
     private const int MaxJobs = 15;
     private const int MaxPages = 20;
-    public bool IsConfigured => options.Value.Enabled && !string.IsNullOrWhiteSpace(options.Value.ApplicationKey);
+    private bool HasNashvilleFallback(LocalOperation operation) =>
+        operation.Slug.Equals("nashville", StringComparison.OrdinalIgnoreCase) &&
+        options.Value.Enabled && !string.IsNullOrWhiteSpace(options.Value.ApplicationKey);
 
-    public async Task<CompanyCamFridaySnapshot> ReadAsync(DateOnly friday, string jobNumbers)
+    public async Task<bool> IsConfiguredAsync(int operationId)
     {
-        var access = await reports.GetAccessAsync();
-        if (access is null || !access.Operation.Slug.Equals("nashville", StringComparison.OrdinalIgnoreCase))
-            throw new ReportingException("You do not have access to Nashville CompanyCam evidence.");
-        if (!IsConfigured)
-            throw new ReportingException("CompanyCam evidence is unavailable until the Nashville connection is configured.");
+        var access = await reports.GetAccessAsync(operationId);
+        return access is not null && (connections is null ? HasNashvilleFallback(access.Operation)
+            : await connections.IsConfiguredAsync(access.Operation));
+    }
+
+    public async Task<CompanyCamFridaySnapshot> ReadAsync(DateOnly friday, string jobNumbers, int? operationId = null)
+    {
+        var access = await reports.GetAccessAsync(operationId);
+        if (access is null)
+            throw new ReportingException("You do not have access to CompanyCam evidence for this local operation.");
+
+        var credential = connections is null
+            ? HasNashvilleFallback(access.Operation) ? new CompanyCamCredential(null, options.Value.ApplicationKey) : null
+            : await connections.ResolveAsync(access.Operation);
+        if (credential is null)
+            throw new ReportingException("CompanyCam evidence is unavailable until this operation has a connection.");
         if (friday.DayOfWeek != DayOfWeek.Friday || friday.Year is < 2026 or > 9998 || jobNumbers.Length > 1600)
             throw new ReportingException("Enter a valid reporting Friday and Housecall Pro job numbers.");
 
@@ -59,7 +73,8 @@ public sealed class CompanyCamFridayEvidenceService(
                     job.ScheduledStart < weekEnd && job.ScheduledEnd > weekStart))
             .Select(job => new { job.Id, job.Address, job.ScheduledStart, job.ScheduledEnd }).ToListAsync(ct);
 
-        var templates = options.Value.ChecklistTemplateIds.Where(id => !string.IsNullOrWhiteSpace(id))
+        var templates = (access.Operation.Slug == "nashville" ? options.Value.ChecklistTemplateIds : Array.Empty<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
             .Select(id => id.Trim()).ToHashSet(StringComparer.Ordinal);
         var results = new List<CompanyCamJobEvidence>(numbers.Length);
         foreach (var number in numbers)
@@ -67,7 +82,7 @@ public sealed class CompanyCamFridayEvidenceService(
             var matches = jobs.Where(job => job.JobNumber == number).Take(2).ToArray();
             if (matches.Length != 1)
             {
-                results.Add(new(number, null, null, null, "No unique Nashville job matches this number."));
+                results.Add(new(number, null, null, null, $"No unique {access.Operation.EffectiveDisplayName} job matches this number."));
                 continue;
             }
 
@@ -102,6 +117,8 @@ public sealed class CompanyCamFridayEvidenceService(
                 }
 
                 var projectId = projectIds[0];
+                if (credential.AccountId is not null)
+                    await VerifyProjectAsync(projectId, credential, ct);
                 bool InWindow(JsonElement item, string field) =>
                     DateTimeOffset.TryParse(String(item, field), CultureInfo.InvariantCulture,
                         DateTimeStyles.AssumeUniversal, out var time) && time >= from && time < until;
@@ -109,11 +126,11 @@ public sealed class CompanyCamFridayEvidenceService(
                     !IsTrue(item, "is_populating") && InWindow(item, "completed_at") &&
                     (templates.Count == 0 || templates.Contains(String(item, templateField) ?? ""));
 
-                var photos = await CountAsync(projectId, "photos", item => InWindow(item, "captured_at"),
+                var photos = await CountAsync(projectId, credential, "photos", item => InWindow(item, "captured_at"),
                     ct, $"start_date={Uri.EscapeDataString(from.ToString("O"))}&end_date={Uri.EscapeDataString(until.ToString("O"))}");
-                var checklists = await CountAsync(projectId, "legacy_checklists",
+                var checklists = await CountAsync(projectId, credential, "legacy_checklists",
                     item => IsTrue(item, "completed") && ChecklistComplete(item, "template_id"), ct);
-                checklists += await CountAsync(projectId, "conditional_checklists",
+                checklists += await CountAsync(projectId, credential, "conditional_checklists",
                     item => ChecklistComplete(item, "instantiated_from_id"), ct);
                 results.Add(new(number, projectId, photos, checklists, null));
             }
@@ -121,20 +138,32 @@ public sealed class CompanyCamFridayEvidenceService(
                 or InvalidOperationException or OperationCanceledException)
             {
                 // Provider bodies, URLs, credentials and customer fields are deliberately omitted.
-                logger.LogWarning("Nashville CompanyCam evidence lookup failed ({FailureType}, HTTP {StatusCode}).",
-                    ex.GetType().Name, (ex as HttpRequestException)?.StatusCode);
+                logger.LogWarning("CompanyCam evidence lookup failed for operation {OperationId} ({FailureType}, HTTP {StatusCode}).",
+                    access.Operation.Id, ex.GetType().Name, (ex as HttpRequestException)?.StatusCode);
                 results.Add(new(number, null, null, null, "Evidence could not be read from Housecall Pro or CompanyCam."));
             }
         }
 
         // Refuse to return results if the session lost its assignment while waiting on providers.
-        if ((await reports.GetAccessAsync())?.Operation.Id != access.Operation.Id)
-            throw new ReportingException("Your Nashville reporting access has changed.");
+        if ((await reports.GetAccessAsync(access.Operation.Id))?.Operation.Id != access.Operation.Id)
+            throw new ReportingException("Your local-operation reporting access has changed.");
 
-        return new(friday, now, templates.OrderBy(id => id, StringComparer.Ordinal).ToArray(), results.ToArray());
+        return new(friday, now, templates.OrderBy(id => id, StringComparer.Ordinal).ToArray(), results.ToArray(), access.Operation.Id);
     }
 
-    private async Task<int> CountAsync(string projectId, string resource, Func<JsonElement, bool> counts,
+    private async Task VerifyProjectAsync(string projectId, CompanyCamCredential credential, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"projects/{projectId}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Key);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        if (!document.RootElement.TryGetProperty("data", out var project) || String(project, "id") != projectId ||
+            String(project, "company_id") != credential.AccountId)
+            throw new InvalidDataException("CompanyCam project does not belong to the mapped account.");
+    }
+
+    private async Task<int> CountAsync(string projectId, CompanyCamCredential credential, string resource, Func<JsonElement, bool> counts,
         CancellationToken ct, string? filters = null)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -146,7 +175,7 @@ public sealed class CompanyCamFridayEvidenceService(
             var path = $"projects/{projectId}/{resource}?limit=50" + (filters is null ? "" : $"&{filters}") +
                 (after is null ? "" : $"&after={Uri.EscapeDataString(after)}");
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.ApplicationKey);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Key);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -189,7 +218,7 @@ public sealed class CompanyCamFridayEvidenceService(
 }
 
 public sealed record CompanyCamFridaySnapshot(DateOnly Friday, DateTimeOffset ReadAt, string[] ChecklistTemplateIds,
-    CompanyCamJobEvidence[] Jobs);
+    CompanyCamJobEvidence[] Jobs, int? LocalOperationId = null);
 
 public sealed record CompanyCamJobEvidence(string JobNumber, string? ProjectId, int? Photos, int? CompletedChecklists,
     string? UnavailableReason);

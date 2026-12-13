@@ -141,12 +141,18 @@ try
     builder.Services.AddScoped<OperationAccessService>();
     builder.Services.AddScoped<OperationsReportingService>();
     builder.Services.Configure<CompanyCamOptions>(builder.Configuration.GetSection("CompanyCam:Nashville"));
-    builder.Services.AddHttpClient<CompanyCamFridayEvidenceService>(client =>
+    builder.Services.AddScoped<CompanyCamConnectionService>();
+    builder.Services.AddHttpClient("CompanyCam", client =>
     {
         client.BaseAddress = new Uri("https://app.companycam.com/public_api/v1/");
         client.Timeout = TimeSpan.FromSeconds(12);
     }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-        .RemoveAllLoggers();
+        .RemoveAllLoggers()
+        .AddTypedClient<CompanyCamFridayEvidenceService>();
+    builder.Services.Configure<EstimateMediaPilotOptions>(builder.Configuration.GetSection("EstimateMediaPilot"));
+    builder.Services.AddSingleton<EstimateMediaProvider>();
+    builder.Services.AddScoped<EstimateMediaWorkspaceService>();
+    builder.Services.AddHostedService<EstimateMediaPilot>();
     builder.Services.AddScoped<OperationCatalogService>();
     builder.Services.AddSingleton<OperationalEventBroker>();
     builder.Services.AddScoped<OperationalEventPublisher>();
@@ -263,6 +269,7 @@ try
     app.MapSupplierInvoiceEndpoints();
     app.MapHomeDepotHistoryEndpoints();
     app.MapDeckPreviewEndpoints();
+    app.MapEstimateMediaEndpoints();
     app.MapDocumentControlEndpoints();
     app.MapRazorComponents<App>()
         .AddInteractiveServerRenderMode();
