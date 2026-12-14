@@ -92,11 +92,15 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
         if (await File.ReadAllTextAsync(binding, ct) != expectedBinding)
             throw new PilotMediaException("The converted estimate was previously bound to a different job or project.");
 
-        var title = $"{name} · Murfreesboro · Job #{jobNumber} · Estimate #{estimateNumber}";
+        var title = $"{name} · {locationName} · Job #{jobNumber} · Estimate #{estimateNumber}";
         var existingTitle = Text(project, "name");
         if (existingTitle != title)
         {
-            if (existingTitle != $"{name} · Estimate #{estimateNumber}")
+            var legacyTitle = locationName == "Nashville"
+                ? $"{name} · Murfreesboro · Job #{jobNumber} · Estimate #{estimateNumber}"
+                : null;
+            if (existingTitle != $"{name} · Estimate #{estimateNumber}" &&
+                (legacyTitle is null || existingTitle != legacyTitle))
                 throw new PilotMediaException("The CompanyCam project name differs from the expected estimate title.");
             await provider.RenameProjectAsync(target.ProjectId, title, ct);
             if (Text(await provider.ProjectAsync(target.ProjectId, ct), "name") != title)

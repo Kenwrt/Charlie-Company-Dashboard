@@ -12,11 +12,13 @@ namespace CharleyCompany.Dashboard.Tests;
 
 public sealed class ConvertedEstimateMediaTests
 {
-    [Fact]
-    public async Task SameAddressConversionsKeepSeparateJobsAndDoNotUploadTwice()
+    [Theory]
+    [InlineData("Murfreesboro")]
+    [InlineData("Nashville")]
+    public async Task SameAddressConversionsKeepSeparateJobsAndDoNotUploadTwice(string locationName)
     {
         var root = Path.Combine(Path.GetTempPath(), "ccd-job-media-" + Guid.NewGuid().ToString("N"));
-        using var remote = new Provider();
+        using var remote = new Provider(locationName);
         try
         {
             var storage = new EstimateMediaStorage(new ConfigurationBuilder().AddInMemoryCollection(
@@ -38,9 +40,11 @@ public sealed class ConvertedEstimateMediaTests
                     CompanyId = "murfreesboro-test", EstimateId = "estimate-" + number, JobId = job!,
                     ProjectId = "project-" + number, ProgressAfterUtc = cutoff
                 };
-                await handoff.SyncAsync(conversion, "camera-account", default, estimate);
-                await handoff.SyncAsync(conversion, "camera-account", default, estimate);
-                Assert.Equal($"Same Customer · Murfreesboro · Job #{number} · Estimate #{number}", remote.Names[number]);
+                await handoff.SyncAsync(conversion, "camera-account", default, estimate, locationName: locationName);
+                if (locationName == "Nashville")
+                    remote.Names[number] = $"Same Customer · Murfreesboro · Job #{number} · Estimate #{number}";
+                await handoff.SyncAsync(conversion, "camera-account", default, estimate, locationName: locationName);
+                Assert.Equal($"Same Customer · {locationName} · Job #{number} · Estimate #{number}", remote.Names[number]);
             }
             Assert.Equal(new[] { "1", "2" }, remote.Writes.Select(write => write.Job));
             Assert.Equal(2, remote.Writes.Select(write => write.Name).Distinct().Count());
@@ -64,7 +68,7 @@ public sealed class ConvertedEstimateMediaTests
         };
     }
 
-    private sealed class Provider : HttpMessageHandler
+    private sealed class Provider(string locationName) : HttpMessageHandler
     {
         public Dictionary<string, string> Names { get; } = new()
         {
@@ -118,7 +122,7 @@ public sealed class ConvertedEstimateMediaTests
             }
             return Envelope(new { id = "project-" + number, company_id = "camera-account", name = Names[number],
                 integrations = System.Array.Empty<object>(),
-                description = "CCD source record | Housecall Pro location: Murfreesboro | Location ID: murfreesboro-test | Estimate ID: estimate-" + number });
+                description = $"CCD source record | Housecall Pro location: {locationName} | Location ID: murfreesboro-test | Estimate ID: estimate-" + number });
         }
 
         private static object Photo(string project, string id, string created) => new
