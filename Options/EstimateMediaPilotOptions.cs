@@ -5,6 +5,8 @@ public sealed class EstimateMediaPilotOptions
     public bool Enabled { get; set; }
     public DateTimeOffset? StartAfterUtc { get; set; }
     public string? SharedCompanyCamAccountId { get; set; }
+    public bool DiscoverConversions { get; set; }
+    public DateTimeOffset? ConversionProgressAfterUtc { get; set; }
     public ConvertedEstimateMediaOptions? ConvertedEstimate { get; set; }
 }
 

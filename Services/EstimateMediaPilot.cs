@@ -44,9 +44,25 @@ public sealed class EstimateMediaPilot(
 
         var account = await provider.VerifyCompanyCamAccountAsync(ct);
         var conversion = options.Value.ConvertedEstimate;
+        var handoff = new ConvertedEstimateMediaPilot(provider, storage);
+        var progressAfter = options.Value.DiscoverConversions
+            ? options.Value.ConversionProgressAfterUtc ?? throw new PilotMediaException("Configure the conversion progress cutoff.")
+            : (DateTimeOffset?)null;
+        var jobs = progressAfter.HasValue ? await provider.ListConvertedJobsAsync(company, ct) : null;
         if (conversion?.CompanyId == company)
         {
-            try { await new ConvertedEstimateMediaPilot(provider, storage).SyncAsync(conversion, account, ct); }
+            try
+            {
+                if (jobs is not null)
+                {
+                    var source = await provider.EstimateAsync(company, conversion.EstimateId, ct);
+                    if (ConvertedEstimateMediaPilot.FindJob(source, jobs) != conversion.JobId)
+                        throw new PilotMediaException("The configured conversion did not match the current Housecall Pro job list.");
+                    await handoff.SyncAsync(conversion, account, ct, source);
+                }
+                else
+                    await handoff.SyncAsync(conversion, account, ct);
+            }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning("Converted estimate media sync failed ({FailureType}): {Issue}", ex.GetType().Name,
@@ -69,7 +85,7 @@ public sealed class EstimateMediaPilot(
         foreach (var id in ids)
         {
             ct.ThrowIfCancellationRequested();
-            try { await SyncAsync(id, ct); }
+            try { await SyncAsync(id, account, jobs, progressAfter, handoff, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning("Estimate media pilot link {LinkId} could not sync ({FailureType}).", id, ex.GetType().Name);
@@ -114,7 +130,8 @@ public sealed class EstimateMediaPilot(
         await transaction.CommitAsync(ct);
     }
 
-    private async Task SyncAsync(int id, CancellationToken ct)
+    private async Task SyncAsync(int id, string account, IReadOnlyList<JsonElement>? jobs, DateTimeOffset? progressAfter,
+        ConvertedEstimateMediaPilot handoff, CancellationToken ct)
     {
         await using var db = await database.CreateDbContextAsync(ct);
         var link = await db.Set<EstimateMediaLink>().AsNoTracking().SingleAsync(row => row.Id == id, ct);
@@ -123,6 +140,9 @@ public sealed class EstimateMediaPilot(
         if (quote is null) return;
 
         var estimate = await provider.EstimateAsync(link.CompanyId, link.EstimateId, ct);
+        var convertedJobId = jobs is null ? null : ConvertedEstimateMediaPilot.FindJob(estimate, jobs);
+        if (jobs is not null && convertedJobId is null && handoff.HasJobBinding(link.CompanyId, link.EstimateId))
+            throw new PilotMediaException("A previously linked job is missing from the Housecall Pro job list.");
         if (link.ProjectId is null)
         {
             if (link.State == "Creating")
@@ -152,6 +172,21 @@ public sealed class EstimateMediaPilot(
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, "Ready").SetProperty(row => row.Issue, (string?)null), ct);
             await db.Set<QuoteCase>().Where(row => row.Id == quote.Id && row.LocalOperationId == link.LocalOperationId)
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.CompanyCamProjectId, link.ProjectId), ct);
+        }
+
+        if (convertedJobId is not null)
+        {
+            var sent = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id &&
+                row.Kind == "photo" && (row.State == "Sending" || row.State == "Posted"))
+                .Select(row => row.SourceId).ToListAsync(ct);
+            await handoff.SyncAsync(new ConvertedEstimateMediaOptions
+            {
+                CompanyId = link.CompanyId, EstimateId = link.EstimateId, JobId = convertedJobId,
+                ProjectId = link.ProjectId!, ProgressAfterUtc = progressAfter
+            }, account, ct, estimate, sent.ToHashSet(StringComparer.Ordinal));
+            await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.Issue != null)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue, (string?)null), ct);
+            return;
         }
 
         var sources = (await provider.ReadMediaAsync(link.ProjectId, "photos", ct))

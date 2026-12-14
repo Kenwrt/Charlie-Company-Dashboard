@@ -34,6 +34,28 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         return result;
     }
 
+    internal async Task<IReadOnlyList<JsonElement>> ListConvertedJobsAsync(string company, CancellationToken ct)
+    {
+        var jobs = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        for (var page = 1; ; page++)
+        {
+            var result = await HousecallAsync(company, HttpMethod.Get, $"jobs?page={page}&page_size=100", null, ct);
+            if (Property(result, "jobs").ValueKind != JsonValueKind.Array ||
+                Property(result, "total_pages").ValueKind != JsonValueKind.Number ||
+                !Property(result, "total_pages").TryGetInt32(out var totalPages) || totalPages < 0)
+                throw new PilotMediaException("Housecall Pro job pagination could not be verified.");
+            foreach (var job in Array(result, "jobs"))
+            {
+                var id = Text(job, "id");
+                if (id is null || Text(job, "company_id") != company)
+                    throw new PilotMediaException("Housecall Pro returned a job outside the configured location.");
+                if (Text(job, "original_estimate_id") is not null || Array(job, "original_estimate_uuids").Length > 0)
+                    jobs.TryAdd(id, job);
+            }
+            if (page >= totalPages) return jobs.Values.ToArray();
+        }
+    }
+
     internal Task<JsonElement> ProjectAsync(string project, CancellationToken ct) =>
         CamAsync(HttpMethod.Get, $"projects/{Segment(project)}", null, ct);
 
