@@ -24,6 +24,25 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         return result;
     }
 
+    internal async Task<JsonElement> JobAsync(string company, string job, CancellationToken ct)
+    {
+        var result = await HousecallAsync(company, HttpMethod.Get,
+            $"jobs/{Segment(job)}?expand%5B%5D=attachments", null, ct);
+        if (Text(result, "id") != job || Text(result, "company_id") != company ||
+            Property(result, "attachments").ValueKind != JsonValueKind.Array)
+            throw new PilotMediaException("Housecall Pro did not return the exact job and its attachments.");
+        return result;
+    }
+
+    internal Task<JsonElement> ProjectAsync(string project, CancellationToken ct) =>
+        CamAsync(HttpMethod.Get, $"projects/{Segment(project)}", null, ct);
+
+    internal Task<JsonElement> RenameProjectAsync(string project, string name, CancellationToken ct) =>
+        CamAsync(HttpMethod.Patch, $"projects/{Segment(project)}", new { project = new { name } }, ct);
+
+    internal Task UploadJobAsync(string company, string job, string filename, MediaBytes media, CancellationToken ct) =>
+        UploadAttachmentAsync(company, $"jobs/{Segment(job)}/attachments", filename, media, ct);
+
     internal async Task<string> VerifyCompanyCamAccountAsync(CancellationToken ct)
     {
         var company = await CamAsync(HttpMethod.Get, "companies/current", null, ct);
@@ -81,7 +100,9 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
                 if (url is null) continue;
                 var captured = DateTimeOffset.TryParse(Text(row, "captured_at"), CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal, out var timestamp) ? timestamp.ToUniversalTime() : DateTimeOffset.UtcNow;
-                output.Add(new(id, resource == "videos" ? "video" : "photo", url, captured));
+                DateTimeOffset? created = DateTimeOffset.TryParse(Text(row, "created_at"), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var added) ? added.ToUniversalTime() : null;
+                output.Add(new(id, resource == "videos" ? "video" : "photo", url, captured, created));
             }
             var meta = Property(envelope, "meta");
             if (Property(meta, "has_next").ValueKind == JsonValueKind.False) return output;
@@ -124,14 +145,17 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         throw new PilotMediaException("This file type is outside the pilot's supported image and MP4 formats.");
     }
 
-    internal async Task UploadAsync(EstimateMediaLink link, string optionId, string filename, MediaBytes media, CancellationToken ct)
+    internal Task UploadAsync(EstimateMediaLink link, string optionId, string filename, MediaBytes media, CancellationToken ct) =>
+        UploadAttachmentAsync(link.CompanyId,
+            $"estimates/{Segment(link.EstimateId)}/options/{Segment(optionId)}/attachments", filename, media, ct);
+
+    private async Task UploadAttachmentAsync(string company, string path, string filename, MediaBytes media, CancellationToken ct)
     {
         using var form = new MultipartFormDataContent();
         using var file = new ByteArrayContent(media.Bytes);
         file.Headers.ContentType = new MediaTypeHeaderValue(media.ContentType);
         form.Add(file, "file", filename);
-        await HousecallAsync(link.CompanyId, HttpMethod.Post,
-            $"estimates/{Segment(link.EstimateId)}/options/{Segment(optionId)}/attachments", form, ct);
+        await HousecallAsync(company, HttpMethod.Post, path, form, ct);
     }
 
     internal static string Filename(EstimateMediaLink link, string option, string kind, string source, string extension)
@@ -191,6 +215,6 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         Property(item, name) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray().ToArray() : [];
 }
 
-internal sealed record SourceMedia(string Id, string Kind, string Url, DateTimeOffset CapturedAt);
+internal sealed record SourceMedia(string Id, string Kind, string Url, DateTimeOffset CapturedAt, DateTimeOffset? CreatedAt = null);
 internal sealed record MediaBytes(byte[] Bytes, string ContentType, string Extension);
 public sealed class PilotMediaException(string message) : Exception(message) { }

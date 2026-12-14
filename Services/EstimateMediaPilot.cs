@@ -42,16 +42,29 @@ public sealed class EstimateMediaPilot(
         if (operation?.HousecallProLocationId is not { Length: > 0 } company)
             return;
 
-        await provider.VerifyCompanyCamAccountAsync(ct);
+        var account = await provider.VerifyCompanyCamAccountAsync(ct);
+        var conversion = options.Value.ConvertedEstimate;
+        if (conversion?.CompanyId == company)
+        {
+            try { await new ConvertedEstimateMediaPilot(provider, storage).SyncAsync(conversion, account, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Converted estimate media sync failed ({FailureType}): {Issue}", ex.GetType().Name,
+                    ex is PilotMediaException ? ex.Message : "The handoff will be checked again.");
+            }
+        }
+        var convertedEstimateId = conversion?.CompanyId == company ? conversion.EstimateId : null;
         var candidates = await db.HousecallProEstimates.AsNoTracking().Where(row =>
                 row.LocalOperationId == operation.Id && row.EstimateDate >= start && row.EstimateNumber != null &&
+                row.ExternalId != convertedEstimateId &&
                 !db.Set<EstimateMediaLink>().Any(link => link.LocalOperationId == operation.Id && link.EstimateId == row.ExternalId))
             .OrderBy(row => row.EstimateDate).Take(25).ToListAsync(ct);
         foreach (var candidate in candidates)
             await RegisterAsync(operation, company, candidate, ct);
 
         var ids = await db.Set<EstimateMediaLink>().AsNoTracking()
-            .Where(row => row.LocalOperationId == operation.Id && row.CompanyId == company)
+            .Where(row => row.LocalOperationId == operation.Id && row.CompanyId == company &&
+                row.EstimateId != convertedEstimateId)
             .OrderBy(row => row.Id).Select(row => row.Id).ToListAsync(ct);
         foreach (var id in ids)
         {
