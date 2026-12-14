@@ -34,6 +34,49 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         return result;
     }
 
+    internal async Task<IReadOnlyList<HousecallProEstimate>> ListRecentEstimatesAsync(
+        string company, DateTimeOffset start, CancellationToken ct)
+    {
+        var estimates = new Dictionary<string, HousecallProEstimate>(StringComparer.Ordinal);
+        var previous = DateTimeOffset.MaxValue;
+        for (var page = 1; ; page++)
+        {
+            var result = await HousecallAsync(company, HttpMethod.Get,
+                $"estimates?sort_by=created_at&sort_direction=desc&page={page}&page_size=100", null, ct);
+            if (Property(result, "estimates").ValueKind != JsonValueKind.Array ||
+                !int.TryParse(Text(result, "total_pages"), out var totalPages) || totalPages < 0)
+                throw new PilotMediaException("Housecall Pro estimate pagination could not be verified.");
+            var reachedCutoff = false;
+            foreach (var estimate in Array(result, "estimates"))
+            {
+                var id = Text(estimate, "id");
+                if (id is null || company != Text(estimate, "company_id") ||
+                    !DateTimeOffset.TryParse(Text(estimate, "created_at"), CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal, out var created) || created > previous)
+                    throw new PilotMediaException("Housecall Pro did not return scoped estimates in creation order.");
+                previous = created;
+                if (created < start)
+                {
+                    reachedCutoff = true;
+                    continue;
+                }
+                var number = Text(estimate, "estimate_number");
+                if (string.IsNullOrWhiteSpace(number)) continue;
+                var customer = Property(estimate, "customer");
+                var address = Property(estimate, "address");
+                estimates.TryAdd(id, new HousecallProEstimate
+                {
+                    ExternalId = id, EstimateNumber = number, EstimateDate = created,
+                    CustomerName = Text(customer, "display_name") ?? string.Join(" ",
+                        new[] { Text(customer, "first_name"), Text(customer, "last_name") }.OfType<string>()),
+                    CustomerAddress = string.Join(", ", new[] { Text(address, "street") ?? Text(address, "street_line_1"),
+                        Text(address, "city"), Text(address, "state"), Text(address, "zip") }.OfType<string>())
+                });
+            }
+            if (reachedCutoff || page >= totalPages) return estimates.Values.ToArray();
+        }
+    }
+
     internal async Task<IReadOnlyList<JsonElement>> ListConvertedJobsAsync(string company, CancellationToken ct)
     {
         var jobs = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -94,10 +137,10 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         return projectId;
     }
 
-    internal Task<JsonElement> SaveSourceAsync(EstimateMediaLink link, CancellationToken ct) =>
+    internal Task<JsonElement> SaveSourceAsync(EstimateMediaLink link, string locationName, CancellationToken ct) =>
         CamAsync(HttpMethod.Patch, $"projects/{Segment(link.ProjectId!)}/description", new
         {
-            description = $"CCD source record | Housecall Pro location: Murfreesboro | Location ID: {link.CompanyId} | Estimate ID: {link.EstimateId}"
+            description = $"CCD source record | Housecall Pro location: {locationName} | Location ID: {link.CompanyId} | Estimate ID: {link.EstimateId}"
         }, ct);
 
     internal async Task<IReadOnlyList<SourceMedia>> ReadMediaAsync(string project, string resource, CancellationToken ct)

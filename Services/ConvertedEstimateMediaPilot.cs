@@ -36,7 +36,8 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
     }
 
     internal async Task SyncAsync(ConvertedEstimateMediaOptions target, string account, CancellationToken ct,
-        JsonElement? confirmedEstimate = null, IReadOnlySet<string>? sentEstimatePhotos = null)
+        JsonElement? confirmedEstimate = null, IReadOnlySet<string>? sentEstimatePhotos = null,
+        string locationName = "Murfreesboro")
     {
         if (target.ProgressAfterUtc is not { } cutoff || string.IsNullOrWhiteSpace(target.CompanyId) ||
             string.IsNullOrWhiteSpace(target.EstimateId) || string.IsNullOrWhiteSpace(target.JobId) ||
@@ -68,7 +69,7 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
         if (jobCreated > cutoff) cutoff = jobCreated;
 
         var project = await provider.ProjectAsync(target.ProjectId, ct);
-        var source = $"CCD source record | Housecall Pro location: Murfreesboro | Location ID: {target.CompanyId} | Estimate ID: {target.EstimateId}";
+        var source = $"CCD source record | Housecall Pro location: {locationName} | Location ID: {target.CompanyId} | Estimate ID: {target.EstimateId}";
         if (Text(project, "id") != target.ProjectId || Text(project, "company_id") != account ||
             Text(project, "description")?.Split('\n')[0].TrimEnd('\r') != source ||
             Property(project, "integrations").ValueKind != JsonValueKind.Array || Array(project, "integrations").Length != 0)

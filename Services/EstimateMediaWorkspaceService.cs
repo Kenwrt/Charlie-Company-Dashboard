@@ -147,7 +147,7 @@ public sealed class EstimateMediaWorkspaceService(
     {
         if (!user.IsInRole(ApplicationRoles.Administrator) && !user.IsInRole(ApplicationRoles.LocalOperator))
             return null;
-        var ids = (await access.GetAccessibleOperationsAsync(user)).Where(row => row.Slug == EstimateMediaPilot.OperationSlug)
+        var ids = (await access.GetAccessibleOperationsAsync(user)).Where(row => pilot.Value.IncludesOperation(row.Slug))
             .Select(row => row.Id).ToArray();
         return await db.Set<EstimateMediaLink>().AsNoTracking().SingleOrDefaultAsync(row => row.QuoteId == quoteId &&
             ids.Contains(row.LocalOperationId) && db.Set<QuoteCase>().Any(quote => quote.Id == quoteId

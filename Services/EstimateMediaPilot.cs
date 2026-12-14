@@ -15,6 +15,7 @@ public sealed class EstimateMediaPilot(
     ILogger<EstimateMediaPilot> logger) : BackgroundService
 {
     public const string OperationSlug = "murfreesboro";
+    public const string NashvilleSlug = "nashville";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -37,17 +38,55 @@ public sealed class EstimateMediaPilot(
     internal async Task RunAsync(DateTimeOffset start, CancellationToken ct)
     {
         await using var db = await database.CreateDbContextAsync(ct);
-        var operation = await db.LocalOperations.AsNoTracking()
-            .SingleOrDefaultAsync(row => row.IsActive && row.Slug == OperationSlug, ct);
-        if (operation?.HousecallProLocationId is not { Length: > 0 } company)
-            return;
-
+        var nashvilleEnabled = options.Value.NashvilleEnabled;
+        var operations = await db.LocalOperations.AsNoTracking().Where(row => row.IsActive &&
+            (row.Slug == OperationSlug || (nashvilleEnabled && row.Slug == NashvilleSlug))).ToListAsync(ct);
+        if (operations.Count == 0) return;
         var account = await provider.VerifyCompanyCamAccountAsync(ct);
+        foreach (var operation in operations)
+        {
+            var nashville = operation.Slug == NashvilleSlug;
+            var company = nashville ? options.Value.NashvilleCompanyId : operation.HousecallProLocationId;
+            if (string.IsNullOrWhiteSpace(company)) continue;
+            try
+            {
+                if (nashville && !string.IsNullOrWhiteSpace(operation.HousecallProLocationId) &&
+                    !string.Equals(operation.HousecallProLocationId, company, StringComparison.OrdinalIgnoreCase))
+                    throw new PilotMediaException("The Nashville pilot location conflicts with the operation mapping.");
+                await RunOperationAsync(db, operation, company, account, start, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Estimate media pilot operation {OperationSlug} failed ({FailureType}): {Issue}",
+                    operation.Slug, ex.GetType().Name,
+                    ex is PilotMediaException ? ex.Message : "The operation will be checked again.");
+            }
+        }
+    }
+
+    private async Task RunOperationAsync(ApplicationDbContext db, LocalOperation operation, string company,
+        string account, DateTimeOffset start, CancellationToken ct)
+    {
+        var nashville = operation.Slug == NashvilleSlug;
+        var locationName = nashville ? "Nashville" : "Murfreesboro";
         var conversion = options.Value.ConvertedEstimate;
         var handoff = new ConvertedEstimateMediaPilot(provider, storage);
-        var progressAfter = options.Value.DiscoverConversions
+        var progressAfter = nashville ? options.Value.NashvilleStartAfterUtc : options.Value.DiscoverConversions
             ? options.Value.ConversionProgressAfterUtc ?? throw new PilotMediaException("Configure the conversion progress cutoff.")
             : (DateTimeOffset?)null;
+        IReadOnlyList<HousecallProEstimate>? nashvilleCandidates = null;
+        if (nashville)
+        {
+            var linked = (await db.Set<EstimateMediaLink>().AsNoTracking().Where(row =>
+                    row.LocalOperationId == operation.Id && row.CompanyId == company)
+                .Select(row => row.EstimateId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+            nashvilleCandidates = (await provider.ListRecentEstimatesAsync(company, progressAfter!.Value, ct))
+                .Where(row => !linked.Contains(row.ExternalId)).OrderBy(row => row.EstimateDate).Take(25).ToArray();
+            logger.LogInformation("Nashville estimate media check found {NewEstimates} new candidates and {LinkedEstimates} linked estimates.",
+                nashvilleCandidates.Count, linked.Count);
+            if (nashvilleCandidates.Count == 0 && linked.Count == 0) return;
+        }
+
         var jobs = progressAfter.HasValue ? await provider.ListConvertedJobsAsync(company, ct) : null;
         if (conversion?.CompanyId == company)
         {
@@ -70,7 +109,7 @@ public sealed class EstimateMediaPilot(
             }
         }
         var convertedEstimateId = conversion?.CompanyId == company ? conversion.EstimateId : null;
-        var candidates = await db.HousecallProEstimates.AsNoTracking().Where(row =>
+        var candidates = nashvilleCandidates ?? await db.HousecallProEstimates.AsNoTracking().Where(row =>
                 row.LocalOperationId == operation.Id && row.EstimateDate >= start && row.EstimateNumber != null &&
                 row.ExternalId != convertedEstimateId &&
                 !db.Set<EstimateMediaLink>().Any(link => link.LocalOperationId == operation.Id && link.EstimateId == row.ExternalId))
@@ -85,7 +124,7 @@ public sealed class EstimateMediaPilot(
         foreach (var id in ids)
         {
             ct.ThrowIfCancellationRequested();
-            try { await SyncAsync(id, account, jobs, progressAfter, handoff, ct); }
+            try { await SyncAsync(id, account, jobs, progressAfter, handoff, locationName, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning("Estimate media pilot link {LinkId} could not sync ({FailureType}).", id, ex.GetType().Name);
@@ -131,7 +170,7 @@ public sealed class EstimateMediaPilot(
     }
 
     private async Task SyncAsync(int id, string account, IReadOnlyList<JsonElement>? jobs, DateTimeOffset? progressAfter,
-        ConvertedEstimateMediaPilot handoff, CancellationToken ct)
+        ConvertedEstimateMediaPilot handoff, string locationName, CancellationToken ct)
     {
         await using var db = await database.CreateDbContextAsync(ct);
         var link = await db.Set<EstimateMediaLink>().AsNoTracking().SingleAsync(row => row.Id == id, ct);
@@ -167,7 +206,7 @@ public sealed class EstimateMediaPilot(
 
         if (link.State != "Ready")
         {
-            await provider.SaveSourceAsync(link, ct);
+            await provider.SaveSourceAsync(link, locationName, ct);
             await db.Set<EstimateMediaLink>().Where(row => row.Id == id)
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, "Ready").SetProperty(row => row.Issue, (string?)null), ct);
             await db.Set<QuoteCase>().Where(row => row.Id == quote.Id && row.LocalOperationId == link.LocalOperationId)
@@ -183,7 +222,7 @@ public sealed class EstimateMediaPilot(
             {
                 CompanyId = link.CompanyId, EstimateId = link.EstimateId, JobId = convertedJobId,
                 ProjectId = link.ProjectId!, ProgressAfterUtc = progressAfter
-            }, account, ct, estimate, sent.ToHashSet(StringComparer.Ordinal));
+            }, account, ct, estimate, sent.ToHashSet(StringComparer.Ordinal), locationName);
             await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.Issue != null)
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue, (string?)null), ct);
             return;

@@ -17,6 +17,7 @@
 @inject EstimateMaterialEmailService EstimateMaterialEmails
 @inject EstimateAdminAuditEmailService EstimateAdminAuditEmails
 @inject DeckPreviewService DeckPreviews
+@inject Microsoft.Extensions.Options.IOptions<CharleyCompany.Dashboard.Web.Options.EstimateMediaPilotOptions> EstimateMediaOptions
 @inject IWebHostEnvironment Environment
 @inject IConfiguration Configuration
 @inject IJSRuntime JS
@@ -56,7 +57,7 @@ else
             <div class="alert alert-info">@message</div>
         }
 
-        @if (quote.LocalOperation.Slug == EstimateMediaPilot.OperationSlug)
+        @if (EstimateMediaOptions.Value.IncludesOperation(quote.LocalOperation.Slug))
         {
             <EstimateMediaPanel @key="QuoteId" QuoteId="QuoteId" />
         }
@@ -272,7 +273,7 @@ else
                                 {
                                     var revision = DeckPreviewService.Signature(version.OptionsJson);
                                     var previewKey = (version.Id, revision, DeckPreviewService.Signature(DeckPreviewService.Design(task, taskOption)));
-                                    @if (quote.LocalOperation.Slug == EstimateMediaPilot.OperationSlug && version.Status == "Draft" && version.ApprovedAt is null)
+                                    @if (EstimateMediaOptions.Value.IncludesOperation(quote.LocalOperation.Slug) && version.Status == "Draft" && version.ApprovedAt is null)
                                     {
                                         <EstimateMediaPanel QuoteId="QuoteId" TaskId="task.Id" VersionId="version.Id" PhotosImported="ReloadAsync" />
                                     }

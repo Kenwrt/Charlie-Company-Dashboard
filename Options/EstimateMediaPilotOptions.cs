@@ -7,6 +7,13 @@ public sealed class EstimateMediaPilotOptions
     public string? SharedCompanyCamAccountId { get; set; }
     public bool DiscoverConversions { get; set; }
     public DateTimeOffset? ConversionProgressAfterUtc { get; set; }
+    public string? NashvilleCompanyId { get; set; }
+    public DateTimeOffset? NashvilleStartAfterUtc { get; set; }
+    public bool NashvilleEnabled => !string.IsNullOrWhiteSpace(NashvilleCompanyId) && NashvilleStartAfterUtc.HasValue;
+
+    public bool IncludesOperation(string slug) =>
+        slug == "murfreesboro" || (slug == "nashville" && NashvilleEnabled);
+
     public ConvertedEstimateMediaOptions? ConvertedEstimate { get; set; }
 }
 

@@ -289,10 +289,14 @@ public sealed class DeckPreviewService(
         return await PilotLinks(db, quoteId).AnyAsync();
     }
 
-    private static IQueryable<EstimateMediaLink> PilotLinks(ApplicationDbContext db, int quoteId) =>
-        db.Set<EstimateMediaLink>().Where(item => item.QuoteId == quoteId && db.LocalOperations.Any(operation =>
-            operation.Id == item.LocalOperationId && operation.IsActive && operation.Slug == EstimateMediaPilot.OperationSlug &&
-            operation.HousecallProLocationId == item.CompanyId));
+    private IQueryable<EstimateMediaLink> PilotLinks(ApplicationDbContext db, int quoteId)
+    {
+        var nashville = mediaPilot.Value.NashvilleEnabled ? mediaPilot.Value.NashvilleCompanyId : null;
+        return db.Set<EstimateMediaLink>().Where(item => item.QuoteId == quoteId && db.LocalOperations.Any(operation =>
+            operation.Id == item.LocalOperationId && operation.IsActive &&
+            ((operation.Slug == EstimateMediaPilot.OperationSlug && operation.HousecallProLocationId == item.CompanyId) ||
+             (operation.Slug == EstimateMediaPilot.NashvilleSlug && nashville != null && item.CompanyId == nashville))));
+    }
 
     private async Task QueueHousecallProImageAsync(Context key, string directory, Record record)
     {
