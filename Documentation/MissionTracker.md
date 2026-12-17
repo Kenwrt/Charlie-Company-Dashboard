@@ -1,0 +1,35 @@
+# Mission Tracker companion
+
+Phase 9 implements both ends of the connection. It is disabled until separately configured. No live operation, migration, provider or deployment is authorized by this document. Native CompanyCam synchronization remains independent.
+
+## Binding one operation
+
+1. Prepare the Dashboard migration 20261216180000_MissionCompanion and Mission database source 006_mission_directory.sql in their respective databases. Use the existing migration sequence for each product. Plan a rollback before applying anything.
+2. In Dashboard protected settings, define Mission__Origin as the HTTPS root of Mission Tracker. For each Mission__Bindings__0 entry supply LocalId (active Dashboard operation), Operation (Mission operation GUID), Organization (Mission organization GUID), Account (exact scoped source company identifier), Credential (unique random key of at least 32 characters), and optionally WebhookSecret (independent random key of at least 32 characters). Increment the array index per binding. Do not bind a consolidated provider account to an individual branch. A supplied source company_id must agree with Account.
+3. Mission requires Edition set to Mission, DashboardOrigin set to the Dashboard HTTPS root and Connections__{operation-guid}__Organization, Account, Provider, Credential and optional WebhookSecret. Provider must be Dashboard. Match both sides exactly. Maintain unique credentials per operation and never send raw keys in headers or URLs.
+4. On authorized activation, enable Mission__Enabled on the Dashboard, Integrations__Enabled on Mission, and schedule import on the entitled Mission operation. The Dashboard writes a separate projection after a successful Housecall Pro cache save. A subsequent source refresh populates it. The initial projection can span multiple polling cycles. Never infer removal from absent records. Only a newer explicit deleted_at retires a source record.
+5. For reference publication enable Publish on the binding, Integrations__AllowDashboardPublication on Mission and publication in operation administration. Extended and Integrations__AllowExtendedReferences separately permit videos and shareable notes. Viewing and Integrations__AllowDashboardViewing separately permit the viewer. Leave all switches off outside the approved pilot.
+
+## Schedule and publication
+
+GET /api/v1/mission/operations lists only the signed operation identified by X-Mission-Operation. Under /api/v1/mission/operations/{operation}, GET changes?cursor= returns up to 100 items and a continuation. Null Next ends a sweep. Each sweep rereads current versions so updates to earlier rows are picked up. GET employees returns active mapped employee identifiers. POST documentation records only opaque references and their revisions. Idempotency-Key must match the event. Withdrawals suppress presentation without deleting source media. Polling remains authoritative if the optional signed refresh notification is unavailable.
+
+The request proof is HMAC-SHA256 using the operation credential, encoded as hexadecimal in the Bearer field. Sign UTF-8 lines separated by LF in order: HTTP method, path including query, organization GUID, account ID, X-Mission-Time in Unix seconds, X-Mission-Nonce as a fresh GUID, uppercase SHA-256 hex of the exact request bytes. GET has an empty body. The receiver checks the active operation, five-minute clock window and durable nonce uniqueness. Keep clocks synchronized. The optional empty refresh POST uses the separate webhook secret and signs refresh.{operation}.{eventId}.{timestamp}.
+
+Customer IDs and estimate/option references come from source data. Missing identity, conflicting conversion, incomplete schedule records or unmapped employee assignments require review. A missing schedule remains unscheduled. Crew membership is separate from the primary employee. Missing arrays preserve prior values. Explicit empty arrays clear them. Contact details fill blank fields and preserve local corrections.
+
+## Employee access
+
+Dashboard binding Employees maps a source employee ID to a Dashboard Identity user ID. The feed requires current operation membership, confirmed email, no forced password change and no active lockout. Enable Integrations__EmployeeDirectory on Mission for managed enrollment. In Mission Administration, load active employees, select the immutable source identifier and enter the confirmed Mission account email. A Mission organization administrator must grant the enrollment. It creates a technician seat without receipt access and a matching assignment binding. The feed cannot create credentials, promote administrators or grant receipt access.
+
+The worker renews active memberships for ten minutes. A successful directory read suspends missing or locked employees. Failed renewals expire automatically. Disabling the connection invalidates managed access. Remove the membership to revoke enrollment permanently. Existing independently managed users and manual assignment mappings retain their separate access rules. Review those separately before a pilot.
+
+## Viewer handoff
+
+Dashboard binding Viewers maps a Dashboard Identity user ID to a Mission Identity user ID. A current authorized Dashboard user opens a synchronized job or estimate. In the matching signed-in Mission operation select Connect Dashboard viewer and enter the one-time code in the Dashboard. Codes expire after two minutes. A new code revokes the previous pairing. The server exchanges the code with a signed proof tied to the mapped user. Neither application receives the other application's password.
+
+The ten-minute read grant stays in server memory and requires a single Mission instance or sticky routing. Restarting Mission clears it. Disconnect clears Dashboard state. Each resource request checks current Dashboard role and operation access plus Mission account stamp, lockout, operation membership and publication permissions. Dashboard shows the current record or other work for its stable customer ID, including linked estimates. Only published entries appear. Receipt data and unshared text are excluded. Media is streamed through the authorized application and displayed using a temporary browser object URL.
+
+## Pilot acceptance
+
+Use a separately approved operation and synthetic records first. Exercise replay rejection, competing revisions, employee suspension, permission revocation, cross-operation denial, conversion conflicts, partial synchronization, viewing and withdrawal. Review supported appointment and employee fields against real provider responses. Keep CompanyCam and its existing routing unchanged. No historical migration, automatic account creation or automatic deletion is part of this connection.

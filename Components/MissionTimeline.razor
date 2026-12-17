@@ -1,0 +1,226 @@
+@using System.Security.Claims
+@using System.Security.Cryptography
+@using System.Text
+@using CharleyCompany.Dashboard.Web.Services
+@using CharleyCompany.Dashboard.Web.Data
+@using Microsoft.EntityFrameworkCore
+@implements IAsyncDisposable
+@inject MissionBridge Bridge
+@inject OperationAccessService Access
+@inject AuthenticationStateProvider Authentication
+@inject IDbContextFactory<ApplicationDbContext> Factory
+@inject IJSRuntime JS
+
+@if (enabled)
+{
+    <section class="activity-panel mb-4">
+        <h2>Mission Tracker</h2>
+        @if (grant==null)
+        {
+            <p>In Mission Tracker, open this operation and select Connect Dashboard viewer. Enter the one-time code here.</p>
+            <label>Pairing code <input type="password" autocomplete="one-time-code" maxlength="20" @bind="code" /></label>
+            <button class="btn btn-primary" disabled="@busy" @onclick="()=>Run(Pair)">Connect</button>
+        }
+        else
+        {
+            <button class="btn btn-outline-primary" disabled="@busy" @onclick="()=>Run(()=>Load(false))">This record</button>
+            <button class="btn btn-outline-primary" disabled="@busy" @onclick="()=>Run(()=>Load(true))">Customer history</button>
+            <button class="btn btn-link" disabled="@busy" @onclick="Disconnect">Disconnect</button>
+            @foreach (var row in summary)
+            {
+                <div><button class="btn btn-link" disabled="@busy" @onclick="()=>Run(()=>Open(row,0))">
+                    @(row.Kind==1 ? "Job" : "Estimate") #@row.Number · @row.Photos photos · @row.Videos videos · @row.Notes notes
+                </button></div>
+            }
+            @if (selected!=null)
+            {
+                <h3 class="h5">Documentation for #@selected.Number</h3>
+                @foreach (var entry in items)
+                {
+                    <article class="border-top py-2">
+                        <strong>@entry.Category</strong> · @entry.Captured.UtcDateTime.ToString("u")
+                        @if (entry.Text!=null) { <p class="text-break">@entry.Text</p> }
+                        @if (entry.Kind is "photo" or "video")
+                        { <button disabled="@busy" class="btn btn-link" @onclick="()=>Run(()=>View(entry))">View @entry.Kind</button> }
+                        @if (previewId==entry.EntryId && url!=null)
+                        {
+                            @if (entry.Kind=="photo") { <img class="d-block img-fluid" alt="Field documentation" src="@url" /> }
+                            else { <video style="max-width:100%" controls playsinline src="@url"></video> }
+                        }
+                    </article>
+                }
+                @if (page>0) { <button disabled="@busy" @onclick="()=>Run(()=>Open(selected,page-1))">Previous</button> }
+                @if (more) { <button disabled="@busy" @onclick="()=>Run(()=>Open(selected,page+1))">Next</button> }
+            }
+        }
+        <p role="status">@message</p>
+    </section>
+}
+@code {
+    [Parameter] public int LocalId {get;set;}
+    [Parameter] public string ExternalId {get;set;}="";
+    [Parameter] public bool Job {get;set;}
+    sealed record Summary(Guid WorkId,string Number,int Kind,int Photos,int Videos,int Notes);
+    sealed record Item(Guid EntryId,string Category,string Kind,DateTimeOffset Captured,string? Text);
+    bool enabled,busy,more;
+    int page;
+    string code="",message="";
+    string? grant,url;
+    Guid previewId;
+    Summary? selected;
+    Summary[] summary=[];
+    Item[] items=[];
+    IJSObjectReference? module;
+    readonly CancellationTokenSource life=new();
+    CancellationTokenSource? expiry;
+    protected override void OnInitialized()
+    {
+        try { enabled=Bridge.Binding(LocalId) is {Viewing:true,Publish:true}; }
+        catch (InvalidOperationException) { enabled=false; }
+    }
+
+    async Task<(MissionBinding Binding,string User)> AccessNow()
+    {
+        var principal=(await Authentication.GetAuthenticationStateAsync()).User;
+        var id=principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+        if (Bridge.Binding(LocalId) is not {Viewing:true,Publish:true} b ||
+            !b.Viewers.TryGetValue(id,out var user) || string.IsNullOrWhiteSpace(user) ||
+            !(await Access.GetAccessibleOperationsAsync(principal,life.Token)).Any(x=>x.Id==LocalId))
+            throw new UnauthorizedAccessException();
+        await using var db=await Factory.CreateDbContextAsync(life.Token);
+        var roles=await (from r in db.Roles join u in db.UserRoles on r.Id equals u.RoleId
+            where u.UserId==id select r.Name).ToArrayAsync(life.Token);
+        if (!roles.Any(r=>r!=null && ApplicationRoles.All.Contains(r)) ||
+            ((!roles.Contains(ApplicationRoles.Administrator) || roles.Contains(ApplicationRoles.OperationsManager)) &&
+             !await db.UserLocalOperations.AnyAsync(x=>x.LocalOperationId==LocalId && x.UserId==id,life.Token)) ||
+            !await db.Users.AnyAsync(x=>x.Id==id && x.EmailConfirmed && !x.MustChangePassword &&
+                (x.LockoutEnd==null || x.LockoutEnd<=DateTimeOffset.UtcNow),life.Token)) throw new UnauthorizedAccessException();
+        if (grant!=null && (pairedUser!=user || pairedOperation!=b.Operation || pairedAccount!=b.Account))
+            throw new UnauthorizedAccessException();
+        return (b,user);
+    }
+    string? pairedUser,pairedAccount;
+    Guid pairedOperation;
+    async Task Pair()
+    {
+        var (b,user)=await AccessNow();
+        var oneTime=code.Trim().ToUpperInvariant();
+        code="";
+        var proof=Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.Credential),
+            Encoding.UTF8.GetBytes($"pair.{b.Operation:D}.{user}.{oneTime}")));
+        using var client=Bridge.Client();
+        using var response=await client.PostAsJsonAsync($"api/v1/mission/operations/{b.Operation:D}/pair",new {Code=oneTime,User=user,Proof=proof},life.Token);
+        response.EnsureSuccessStatusCode();
+        grant=await response.Content.ReadFromJsonAsync<string>(life.Token) ?? throw new InvalidDataException();
+        pairedUser=user; pairedOperation=b.Operation; pairedAccount=b.Account;
+        expiry=CancellationTokenSource.CreateLinkedTokenSource(life.Token);
+        _=Expire(expiry.Token);
+        await Load(false);
+    }
+    async Task Expire(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(10),ct);
+            await InvokeAsync(async ()=>{ await Disconnect(); StateHasChanged(); });
+        }
+        catch(OperationCanceledException) { }
+    }
+    async Task<HttpResponseMessage> Fetch(string path)
+    {
+        var (b,_)=await AccessNow();
+        using var client=Bridge.Client();
+        using var request=new HttpRequestMessage(HttpMethod.Get,$"api/v1/operations/{b.Operation:D}/mission/{path}");
+        request.Headers.Add("X-Mission-Viewer",grant ?? throw new UnauthorizedAccessException());
+        var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,life.Token);
+        if (response.IsSuccessStatusCode) return response;
+        response.Dispose();
+        throw new UnauthorizedAccessException();
+    }
+    async Task Load(bool customer)
+    {
+        await Release();
+        var (b,_)=await AccessNow();
+        var id=ExternalId;
+        if (customer)
+        {
+            await using var db=await Factory.CreateDbContextAsync(life.Token);
+            id=await db.Database.SqlQuery<string>($"""
+                SELECT payload->>'CustomerId' AS "Value" FROM mission_dispatch WHERE operation={b.Operation}
+                AND account={b.Account} AND local_id={b.LocalId} AND kind={(Job?1:0)} AND external_id={ExternalId}
+                AND payload->>'Deleted'='false'
+                """).SingleAsync(life.Token);
+            if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException();
+        }
+        using var response=await Fetch($"summary?kind={(Job?"Job":"Estimate")}&customer={customer}&externalId={Uri.EscapeDataString(id)}");
+        summary=await response.Content.ReadFromJsonAsync<Summary[]>(life.Token) ?? [];
+        selected=null; items=[];
+        if (summary.Length==0) message="No synchronized records available.";
+        if (!customer && summary.Length==1) await Open(summary[0],0);
+    }
+    async Task Open(Summary row,int index)
+    {
+        await Release();
+        using var response=await Fetch($"work/{row.WorkId:D}?page={index}");
+        var entries=await response.Content.ReadFromJsonAsync<Item[]>(life.Token) ?? [];
+        more=entries.Length==50;
+        selected=row; page=index;
+        var (b,_)=await AccessNow();
+        var ids=entries.Select(e=>e.EntryId).ToArray();
+        await using var db=await Factory.CreateDbContextAsync(life.Token);
+        var published=await db.Database.SqlQuery<Guid>($"""
+            SELECT entry AS "Value" FROM mission_reference WHERE operation={b.Operation} AND local_id={b.LocalId}
+            AND account={b.Account} AND NOT withdrawn AND entry=ANY({ids})
+            """).ToListAsync(life.Token);
+        items=entries.Where(e=>published.Contains(e.EntryId) && (e.Kind=="photo" || b.Extended && e.Kind is "video" or "note"))
+            .Select(e=>b.Extended ? e : e with {Text=null}).ToArray();
+        if (items.Length==0) message="No published documentation on this page.";
+    }
+    async Task View(Item item)
+    {
+        await Release();
+        var (b,_)=await AccessNow();
+        await using var db=await Factory.CreateDbContextAsync(life.Token);
+        if (!await db.Database.SqlQuery<Guid>($"""
+            SELECT entry AS "Value" FROM mission_reference WHERE operation={b.Operation} AND local_id={b.LocalId}
+            AND account={b.Account} AND NOT withdrawn AND entry={item.EntryId} AND kind={item.Kind}
+            """).AnyAsync(life.Token) || item.Kind!="photo" && !b.Extended) throw new UnauthorizedAccessException();
+        using var response=await Fetch($"media/{item.EntryId:D}");
+        var mime=response.Content.Headers.ContentType?.MediaType;
+        if (mime is not ("image/jpeg" or "video/mp4" or "video/webm")) throw new InvalidDataException();
+        await using var stream=await response.Content.ReadAsStreamAsync(life.Token);
+        using var reference=new DotNetStreamReference(stream);
+        module??=await JS.InvokeAsync<IJSObjectReference>("import","./mission-viewer.js");
+        url=await module.InvokeAsync<string>("openMedia",life.Token,reference,mime);
+        previewId=item.EntryId;
+    }
+    async Task Run(Func<Task> action)
+    {
+        if (busy) return;
+        busy=true; message="";
+        try { await action(); }
+        catch { await Disconnect(); message="Viewer unavailable. Check operation access and use a fresh pairing code."; }
+        finally { busy=false; code=""; }
+    }
+    async Task Release()
+    {
+        if (module!=null && url!=null)
+        {
+            try { await module.InvokeVoidAsync("release",url); } catch(JSDisconnectedException) { }
+        }
+        url=null;
+    }
+    async Task Disconnect()
+    {
+        expiry?.Cancel(); expiry?.Dispose(); expiry=null;
+        grant=null; items=[]; summary=[]; selected=null; message="";
+        await Release();
+    }
+    public async ValueTask DisposeAsync()
+    {
+        life.Cancel();
+        await Disconnect();
+        if (module!=null) try { await module.DisposeAsync(); } catch(JSDisconnectedException) { }
+        life.Dispose();
+    }
+}

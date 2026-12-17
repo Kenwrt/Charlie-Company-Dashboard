@@ -28,6 +28,11 @@ else{
         else if(localJob is not null){<div class="dashboard-status"><span>@EffectiveStatus(localJob)</span><small>Job status</small></div>}
     </div>
     <p><a href="@($"hcp/{(Kind.Equals("jobs",StringComparison.OrdinalIgnoreCase)?"jobs":"estimates")}")">Back to list</a></p>
+    @if(localJob is not null || localEstimate is not null)
+    {
+        <MissionTimeline @key="(OperationSlug,Kind,ExternalId)" LocalId="@(localJob?.LocalOperationId ?? localEstimate!.LocalOperationId)"
+            ExternalId="@ExternalId" Job="@(localJob!=null)" />
+    }
     @if(detailMessage is not null){<div class="alert alert-info">@detailMessage</div>}
 
     @if(localEstimate is not null)

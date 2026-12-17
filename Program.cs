@@ -139,6 +139,9 @@ try
     builder.Services.AddSingleton<DashboardNotificationService>();
     builder.Services.AddMemoryCache();
     builder.Services.AddScoped<OperationAccessService>();
+    builder.Services.AddScoped<MissionBridge>();
+    builder.Services.AddHttpClient("MissionViewer",client=>client.Timeout=TimeSpan.FromSeconds(45))
+        .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false});
     builder.Services.AddScoped<OperationsReportingService>();
     builder.Services.Configure<CompanyCamOptions>(builder.Configuration.GetSection("CompanyCam:Nashville"));
     builder.Services.AddScoped<CompanyCamConnectionService>();
@@ -264,6 +267,7 @@ try
 
     app.MapStaticAssets();
     app.MapHealthEndpoints();
+    app.MapMissionEndpoints();
     app.MapHousecallProWebhookEndpoints();
     app.MapCcvgWebhookTestEndpoints();
     app.MapObservabilityEndpoints();

@@ -277,6 +277,20 @@ public sealed class HousecallProDataService(
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        // Run after the Dashboard commit. A disabled or unavailable companion never blocks native synchronization.
+        try
+        {
+            var bridge=dataScope.ServiceProvider.GetService<MissionBridge>();
+            if (bridge?.Binding(operation.Id) is { } binding)
+            {
+                var rows=estimates.Select(x=>Dispatch(x,false,binding)).Concat(jobs.Select(x=>Dispatch(x,true,binding)));
+                await bridge.StoreAsync(binding,rows,cancellationToken);
+            }
+        }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Mission schedule deferred for operation {OperationId} ({Failure})",operation.Id,failure.GetType().Name);
+        }
         logger.LogInformation("Housecall Pro sync stored {JobCount} jobs and {EstimateCount} estimates for {Operation}.", jobs.Count, estimates.Count, operation.EffectiveDisplayName);
     }
 
@@ -651,6 +665,33 @@ public sealed class HousecallProDataService(
     }
     private static string? CustomerValue(JsonElement item, string name) =>
         item.TryGetProperty("customer", out var customer) ? Text(customer, name) : null;
+    private static MissionDispatch? Dispatch(JsonElement row,bool job,MissionBinding binding)
+    {
+        static JsonElement[]? List(JsonElement obj,string key) =>
+            obj.TryGetProperty(key,out var value) && value.ValueKind==JsonValueKind.Array ? value.EnumerateArray().ToArray() : null;
+        static string? Id(JsonElement value)=>value.ValueKind==JsonValueKind.String ? value.GetString() :
+            value.ValueKind==JsonValueKind.Object ? Text(value,"id") : null;
+        var id=Text(row,"id");
+        if (Text(row,"company_id") is string company && company!=binding.Account)
+            throw new InvalidDataException("Mission source account mismatch.");
+        var version=Date(row,"deleted_at") ?? Date(row,"updated_at") ?? Date(row,"created_at");
+        if (string.IsNullOrWhiteSpace(id) || version==null) return null;
+        var customer=CustomerValue(row,"id") ?? Text(row,"customer_id") ?? "";
+        var options=List(row,job ? "original_estimate_uuids" : "options")?.Select(Id).OfType<string>().Distinct().ToArray();
+        var employees=List(row,"assigned_employees")?.Select(Id).Select(x=>x ?? "").Distinct().ToArray();
+        var visits=List(row,"appointments")?.Select(x=>Date(x,"scheduled_start") ?? Date(x,"start_time"))
+            .OfType<DateTimeOffset>().Distinct().Order().ToArray();
+        var appointment=NestedDate(row,"schedule","scheduled_start") ?? (visits is {Length:>0} ? visits[0] : null);
+        var number=job ? Text(row,"invoice_number") ?? Text(row,"job_number") : Text(row,"estimate_number") ?? Text(row,"number");
+        var status=job ? Text(row,"work_status") : Text(row,"status") ?? FirstOptionText(row,"status");
+        var primary=Text(row,"assigned_employee_id") ?? employees switch { {Length:0}=>"", {Length:1}=>employees[0], _=>null };
+        var name=FirstNonEmpty(CustomerValue(row,"display_name"),CustomerName(row),CustomerValue(row,"company"));
+        var phone=FirstNonEmpty(CustomerValue(row,"mobile_number"),CustomerValue(row,"phone_number"),CustomerValue(row,"home_number"));
+        return new($"{id}:{version:O}",id,customer,name ?? "",Address(row) ?? CustomerAddress(row) ?? "",
+            job ? 1 : 0,number ?? "",appointment,Text(row,"original_estimate_id"),status ?? "",version.Value,
+            options,primary,visits,employees,Date(row,"deleted_at")!=null,phone,CustomerValue(row,"email"));
+    }
+
     private static string? CustomerAddress(JsonElement item)
     {
         if (!item.TryGetProperty("customer", out var customer)) return Address(item);

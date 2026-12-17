@@ -1,0 +1,107 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using CharleyCompany.Dashboard.Web.Data;
+using CharleyCompany.Dashboard.Web.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace CharleyCompany.Dashboard.Web.Endpoints;
+
+public static class MissionEndpoints
+{
+    sealed record Reference(Guid EntryId,string ExternalTicketId,string IdempotencyKey,string Kind,int Revision,bool Withdrawn);
+    sealed record Row(long Seq,string Payload);
+    public static void MapMissionEndpoints(this WebApplication app)
+    {
+        if (!app.Configuration.GetValue<bool>("Mission:Enabled")) return;
+        var group=app.MapGroup("/api/v1/mission/operations");
+        group.AddEndpointFilter(async (context,next)=>
+        {
+            var http=context.HttpContext;
+            var req=http.Request;
+            var ct=http.RequestAborted;
+            http.Response.Headers.CacheControl="private, no-store";
+            var bridge=http.RequestServices.GetRequiredService<MissionBridge>();
+            var db=http.RequestServices.GetRequiredService<ApplicationDbContext>();
+            if (!Guid.TryParse(req.RouteValues["operation"]?.ToString() ?? req.Headers["X-Mission-Operation"].ToString(),out var operation)) return Results.NotFound();
+            if (!req.IsHttps || await bridge.Active(operation,ct) is not { } b) return Results.NotFound();
+            var stamp=req.Headers["X-Mission-Time"].ToString();
+            var nonce=req.Headers["X-Mission-Nonce"].ToString();
+            var auth=req.Headers.Authorization.ToString();
+            if (!Guid.TryParseExact(nonce,"D",out var id) || !long.TryParse(stamp,out var time) ||
+                Math.Abs((decimal)time-DateTimeOffset.UtcNow.ToUnixTimeSeconds())>300 ||
+                !auth.StartsWith("Bearer ",StringComparison.Ordinal) || auth.Length!=71 || !auth[7..].All(Uri.IsHexDigit))
+                return Results.Unauthorized();
+            byte[] body=[];
+            if (HttpMethods.IsPost(req.Method))
+            {
+                if (req.ContentLength is not (>=1 and <=4096) || !req.HasJsonContentType()) return Results.BadRequest();
+                body=new byte[(int)req.ContentLength.Value];
+                await req.Body.ReadExactlyAsync(body,ct);
+            }
+            var digest=Convert.ToHexString(SHA256.HashData(body));
+            var message=$"{req.Method}\n{req.PathBase}{req.Path}{req.QueryString}\n{b.Organization:D}\n{b.Account}\n{stamp}\n{nonce}\n{digest}";
+            var signature=HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.Credential),Encoding.UTF8.GetBytes(message));
+            if (!CryptographicOperations.FixedTimeEquals(signature,Convert.FromHexString(auth[7..]))) return Results.Unauthorized();
+            if (await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO mission_nonce(operation,nonce) VALUES ({operation},{id}) ON CONFLICT DO NOTHING
+                """,ct)!=1) return Results.Conflict();
+            await db.Database.ExecuteSqlRawAsync("DELETE FROM mission_nonce WHERE received < now() - interval '15 minutes'",ct);
+            http.Items[typeof(MissionBinding)]=b;
+            http.Items[typeof(Reference)]=body;
+            var result=await next(context);
+            app.Logger.LogInformation("Mission service {Route} operation {Operation} request {Nonce} status {Status}",
+                (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText,operation,id,(result as IStatusCodeHttpResult)?.StatusCode ?? 200);
+            return result;
+        });
+        group.MapGet("",async (HttpContext http,MissionBridge bridge,CancellationToken ct)=>
+        {
+            var b=Bound(http);
+            return Results.Ok(new[]{new {b.Operation,b.Organization,b.Account,Employees=await bridge.Employees(b,ct)}});
+        });
+        group.MapGet("/{operation:guid}/employees",async (HttpContext http,MissionBridge bridge,CancellationToken ct)=>
+            Results.Ok(await bridge.Employees(Bound(http),ct)));
+        group.MapGet("/{operation:guid}/changes",async (HttpContext http,string? cursor,ApplicationDbContext db,CancellationToken ct)=>
+        {
+            var b=Bound(http);
+            long after=0;
+            if (!string.IsNullOrEmpty(cursor) && (!long.TryParse(cursor,out after) || after<0)) return Results.BadRequest();
+            var rows=await db.Database.SqlQuery<Row>($"""
+                SELECT seq AS "Seq",payload::text AS "Payload" FROM mission_dispatch
+                WHERE operation={b.Operation} AND local_id={b.LocalId} AND account={b.Account} AND seq>{after}
+                ORDER BY seq LIMIT 101
+                """).ToListAsync(ct);
+            return Results.Ok(new {Items=rows.Take(100).Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x.Payload)),
+                Next=rows.Count>100 ? rows[99].Seq.ToString(System.Globalization.CultureInfo.InvariantCulture) : null});
+        });
+        group.MapPost("/{operation:guid}/documentation",Publish);
+    }
+
+    static MissionBinding Bound(HttpContext http)=>(MissionBinding)http.Items[typeof(MissionBinding)]!;
+    static async Task<IResult> Publish(HttpContext http,ApplicationDbContext db,CancellationToken ct)
+    {
+        var b=Bound(http);
+        if (!b.Publish) return Results.NotFound();
+        Reference? r;
+        try { r=JsonSerializer.Deserialize<Reference>((byte[])http.Items[typeof(Reference)]!,JsonSerializerOptions.Web); }
+        catch (JsonException) { return Results.BadRequest(); }
+        if (r==null || r.EntryId==Guid.Empty || r.Revision<0 || string.IsNullOrWhiteSpace(r.ExternalTicketId) ||
+            r.ExternalTicketId.Length>160 || r.Kind is not ("photo" or "video" or "note" or "withdraw") ||
+            r.Withdrawn!=(r.Kind=="withdraw") || r.Kind is "video" or "note" && !b.Extended ||
+            r.IdempotencyKey!=http.Request.Headers["Idempotency-Key"].ToString() ||
+            !(r.IdempotencyKey==$"{r.EntryId:N}-{r.Revision}-{r.Kind}" ||
+              r is {Revision:0,Withdrawn:false} && r.IdempotencyKey==r.EntryId.ToString("N"))) return Results.BadRequest();
+        var count=await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mission_reference(operation,local_id,account,entry,external_id,kind,revision,withdrawn,event_key)
+            SELECT {b.Operation},{b.LocalId},{b.Account},{r.EntryId},{r.ExternalTicketId},{r.Kind},{r.Revision},{r.Withdrawn},{r.IdempotencyKey}
+            WHERE EXISTS (SELECT 1 FROM mission_dispatch WHERE operation={b.Operation} AND local_id={b.LocalId}
+                AND account={b.Account} AND external_id={r.ExternalTicketId} AND ({r.Withdrawn} OR payload->>'Deleted'='false'))
+            ON CONFLICT(operation,local_id,account,entry) DO UPDATE SET revision=excluded.revision,
+                kind=excluded.kind,withdrawn=excluded.withdrawn,event_key=excluded.event_key,received=now()
+            WHERE mission_reference.external_id=excluded.external_id AND
+                (excluded.revision>mission_reference.revision OR (excluded.revision=mission_reference.revision
+                AND (excluded.withdrawn OR mission_reference.event_key=excluded.event_key)))
+            """,ct);
+        return count==1 ? Results.Accepted() : Results.Conflict();
+    }
+}
