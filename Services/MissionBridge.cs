@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -47,6 +48,35 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
         if (selected==null || Binding(selected.LocalId) is not { } b || b.Operation!=operation) return null;
         await using var db=await factory.CreateDbContextAsync(ct);
         return await db.LocalOperations.AnyAsync(x=>x.Id==b.LocalId && x.IsActive,ct) ? b : null;
+    }
+
+    public async Task<(MissionBinding Binding,string User)> ViewerAsync(int localId,ClaimsPrincipal principal,CancellationToken ct)
+    {
+        if (principal.Identity?.IsAuthenticated!=true) throw new UnauthorizedAccessException();
+        var id=principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+        if (Binding(localId) is not {Viewing:true,Publish:true} b ||
+            !b.Viewers.TryGetValue(id,out var user) || string.IsNullOrWhiteSpace(user) ||
+            await Active(b.Operation,ct)==null)
+            throw new UnauthorizedAccessException();
+        await using var db=await factory.CreateDbContextAsync(ct);
+        var roles=await (from r in db.Roles join u in db.UserRoles on r.Id equals u.RoleId
+            where u.UserId==id select r.Name).ToArrayAsync(ct);
+        if (!roles.Any(r=>r!=null && ApplicationRoles.All.Contains(r)) ||
+            ((!roles.Contains(ApplicationRoles.Administrator) || roles.Contains(ApplicationRoles.OperationsManager)) &&
+             !await db.UserLocalOperations.AnyAsync(x=>x.LocalOperationId==localId && x.UserId==id,ct)) ||
+            !await db.Users.AnyAsync(x=>x.Id==id && x.EmailConfirmed && !x.MustChangePassword &&
+                (x.LockoutEnd==null || x.LockoutEnd<=DateTimeOffset.UtcNow),ct)) throw new UnauthorizedAccessException();
+        return (b,user);
+    }
+
+    public async Task<string> ExchangeAsync(MissionBinding b,string user,string oneTime,CancellationToken ct)
+    {
+        var proof=Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.Credential),
+            Encoding.UTF8.GetBytes($"pair.{b.Operation:D}.{user}.{oneTime}")));
+        using var client=Client();
+        using var response=await client.PostAsJsonAsync($"api/v1/mission/operations/{b.Operation:D}/pair",new {Code=oneTime,User=user,Proof=proof},ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<string>(ct) ?? throw new InvalidDataException();
     }
 
     public HttpClient Client()

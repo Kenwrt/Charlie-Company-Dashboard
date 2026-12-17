@@ -1,6 +1,4 @@
 @using System.Security.Claims
-@using System.Security.Cryptography
-@using System.Text
 @using CharleyCompany.Dashboard.Web.Services
 @using CharleyCompany.Dashboard.Web.Data
 @using Microsoft.EntityFrameworkCore
@@ -82,19 +80,9 @@
     async Task<(MissionBinding Binding,string User)> AccessNow()
     {
         var principal=(await Authentication.GetAuthenticationStateAsync()).User;
-        var id=principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
-        if (Bridge.Binding(LocalId) is not {Viewing:true,Publish:true} b ||
-            !b.Viewers.TryGetValue(id,out var user) || string.IsNullOrWhiteSpace(user) ||
-            !(await Access.GetAccessibleOperationsAsync(principal,life.Token)).Any(x=>x.Id==LocalId))
+        if (!(await Access.GetAccessibleOperationsAsync(principal,life.Token)).Any(x=>x.Id==LocalId))
             throw new UnauthorizedAccessException();
-        await using var db=await Factory.CreateDbContextAsync(life.Token);
-        var roles=await (from r in db.Roles join u in db.UserRoles on r.Id equals u.RoleId
-            where u.UserId==id select r.Name).ToArrayAsync(life.Token);
-        if (!roles.Any(r=>r!=null && ApplicationRoles.All.Contains(r)) ||
-            ((!roles.Contains(ApplicationRoles.Administrator) || roles.Contains(ApplicationRoles.OperationsManager)) &&
-             !await db.UserLocalOperations.AnyAsync(x=>x.LocalOperationId==LocalId && x.UserId==id,life.Token)) ||
-            !await db.Users.AnyAsync(x=>x.Id==id && x.EmailConfirmed && !x.MustChangePassword &&
-                (x.LockoutEnd==null || x.LockoutEnd<=DateTimeOffset.UtcNow),life.Token)) throw new UnauthorizedAccessException();
+        var (b,user)=await Bridge.ViewerAsync(LocalId,principal,life.Token);
         if (grant!=null && (pairedUser!=user || pairedOperation!=b.Operation || pairedAccount!=b.Account))
             throw new UnauthorizedAccessException();
         return (b,user);
@@ -106,12 +94,7 @@
         var (b,user)=await AccessNow();
         var oneTime=code.Trim().ToUpperInvariant();
         code="";
-        var proof=Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.Credential),
-            Encoding.UTF8.GetBytes($"pair.{b.Operation:D}.{user}.{oneTime}")));
-        using var client=Bridge.Client();
-        using var response=await client.PostAsJsonAsync($"api/v1/mission/operations/{b.Operation:D}/pair",new {Code=oneTime,User=user,Proof=proof},life.Token);
-        response.EnsureSuccessStatusCode();
-        grant=await response.Content.ReadFromJsonAsync<string>(life.Token) ?? throw new InvalidDataException();
+        grant=await Bridge.ExchangeAsync(b,user,oneTime,life.Token);
         pairedUser=user; pairedOperation=b.Operation; pairedAccount=b.Account;
         expiry=CancellationTokenSource.CreateLinkedTokenSource(life.Token);
         _=Expire(expiry.Token);

@@ -33,3 +33,7 @@ The ten-minute read grant stays in server memory and requires a single Mission i
 ## Pilot acceptance
 
 Use a separately approved operation and synthetic records first. Exercise replay rejection, competing revisions, employee suspension, permission revocation, cross-operation denial, conversion conflicts, partial synchronization, viewing and withdrawal. Review supported appointment and employee fields against real provider responses. Keep CompanyCam and its existing routing unchanged. No historical migration, automatic account creation or automatic deletion is part of this connection.
+
+## Connected staging
+
+JobTracker includes tools/connected-staging.sh. Pass this Dashboard checkout as its argument on WrightServer Linux. The runner builds the two source trees in an isolated location. Its connected test hosts only the companion routes and the required Dashboard services on loopback HTTPS. It uses synthetic source records and the same viewer authorization and pairing exchange as the Dashboard timeline. No Dashboard production configuration or native CompanyCam worker is loaded. Never supply a shared database or production credential to the test runner.
