@@ -7,12 +7,12 @@ using static CharleyCompany.Dashboard.Web.Services.EstimateMediaProvider;
 
 namespace CharleyCompany.Dashboard.Web.Services;
 
-public sealed class EstimateMediaPilot(
+public sealed partial class EstimateMediaPilot(
     IDbContextFactory<ApplicationDbContext> database,
     EstimateMediaProvider provider,
     EstimateMediaStorage storage,
     IOptions<EstimateMediaPilotOptions> options,
-    ILogger<EstimateMediaPilot> logger) : BackgroundService
+    ILogger<EstimateMediaPilot> logger, IConfiguration? configuration=null) : BackgroundService
 {
     public const string OperationSlug = "murfreesboro";
     public const string NashvilleSlug = "nashville";
@@ -35,12 +35,25 @@ public sealed class EstimateMediaPilot(
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
+    readonly SemaphoreSlim exclusive=new(1);
     internal async Task RunAsync(DateTimeOffset start, CancellationToken ct)
+    {
+        await exclusive.WaitAsync(ct);
+        try { await ScheduledAsync(start,ct); }
+        finally { exclusive.Release(); }
+    }
+
+    async Task ScheduledAsync(DateTimeOffset start, CancellationToken ct)
     {
         await using var db = await database.CreateDbContextAsync(ct);
         var nashvilleEnabled = options.Value.NashvilleEnabled;
+        var additional=configuration?.GetValue<bool>("Mission:Enabled")==true
+            ? (configuration.GetSection("Mission:Bindings").Get<MissionBinding[]>() ?? [])
+                .Where(x=>x.CameraStart!=null).ToDictionary(x=>x.LocalId)
+            : new Dictionary<int,MissionBinding>();
+        var enabledIds=additional.Keys.ToArray();
         var operations = await db.LocalOperations.AsNoTracking().Where(row => row.IsActive &&
-            (row.Slug == OperationSlug || (nashvilleEnabled && row.Slug == NashvilleSlug))).ToListAsync(ct);
+            (enabledIds.Contains(row.Id) || row.Slug == OperationSlug || (nashvilleEnabled && row.Slug == NashvilleSlug))).ToListAsync(ct);
         if (operations.Count == 0) return;
         var account = await provider.VerifyCompanyCamAccountAsync(ct);
         foreach (var operation in operations)
@@ -53,7 +66,9 @@ public sealed class EstimateMediaPilot(
                 if (nashville && !string.IsNullOrWhiteSpace(operation.HousecallProLocationId) &&
                     !string.Equals(operation.HousecallProLocationId, company, StringComparison.OrdinalIgnoreCase))
                     throw new PilotMediaException("The Nashville pilot location conflicts with the operation mapping.");
-                await RunOperationAsync(db, operation, company, account, start, ct);
+                additional.TryGetValue(operation.Id,out var route);
+                if (route!=null && route.Account!=company) continue;
+                await RunOperationAsync(db,operation,company,account,route?.CameraStart ?? start,ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -68,7 +83,7 @@ public sealed class EstimateMediaPilot(
         string account, DateTimeOffset start, CancellationToken ct)
     {
         var nashville = operation.Slug == NashvilleSlug;
-        var locationName = nashville ? "Nashville" : "Murfreesboro";
+        var locationName = nashville ? "Nashville" : operation.Slug==OperationSlug ? "Murfreesboro" : operation.EffectiveDisplayName;
         var conversion = options.Value.ConvertedEstimate;
         var handoff = new ConvertedEstimateMediaPilot(provider, storage);
         var progressAfter = nashville ? options.Value.NashvilleStartAfterUtc : options.Value.DiscoverConversions
@@ -144,7 +159,7 @@ public sealed class EstimateMediaPilot(
             return;
         var quotes = await db.Set<QuoteCase>().Where(row => row.LocalOperationId == operation.Id &&
             row.HousecallProQuoteId == candidate.ExternalId).OrderBy(row => row.Id).Take(2).ToListAsync(ct);
-        if (quotes.Count > 1)
+        if (quotes.Count > 1 || quotes.Any(q=>!string.IsNullOrWhiteSpace(q.CompanyCamProjectId)))
         {
             logger.LogWarning("Estimate media pilot found duplicate CCD workspaces in operation {OperationId}.", operation.Id);
             return;
@@ -213,6 +228,10 @@ public sealed class EstimateMediaPilot(
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.CompanyCamProjectId, link.ProjectId), ct);
         }
 
+        var restored=await db.Database.SqlQuery<string>($"""
+            SELECT remote_id AS "Value" FROM cam_recovery_photo WHERE local_id={link.LocalOperationId}
+            AND project={link.ProjectId} AND remote_id IS NOT NULL
+            """).ToArrayAsync(ct);
         if (convertedJobId is not null)
         {
             var sent = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id &&
@@ -222,7 +241,7 @@ public sealed class EstimateMediaPilot(
             {
                 CompanyId = link.CompanyId, EstimateId = link.EstimateId, JobId = convertedJobId,
                 ProjectId = link.ProjectId!, ProgressAfterUtc = progressAfter
-            }, account, ct, estimate, sent.ToHashSet(StringComparer.Ordinal), locationName);
+            }, account, ct, estimate, sent.Concat(restored).ToHashSet(StringComparer.Ordinal), locationName);
             await db.Set<EstimateMediaLink>().Where(row => row.Id == id && row.Issue != null)
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.Issue, (string?)null), ct);
             return;
@@ -230,7 +249,7 @@ public sealed class EstimateMediaPilot(
 
         var sources = (await provider.ReadMediaAsync(link.ProjectId, "photos", ct))
             .Concat(await provider.ReadMediaAsync(link.ProjectId, "videos", ct))
-            .DistinctBy(row => (row.Kind, row.Id)).ToArray();
+            .Where(row=>row.Kind!="photo" || !restored.Contains(row.Id)).DistinctBy(row => (row.Kind, row.Id)).ToArray();
         var existing = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id).ToListAsync(ct);
         var known = existing.Select(row => (row.Kind, row.SourceId)).ToHashSet();
         foreach (var source in sources.Where(row => !known.Contains((row.Kind, row.Id))))

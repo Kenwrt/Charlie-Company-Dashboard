@@ -64,6 +64,9 @@ public static class MissionEndpoints
         group.MapGet("/{operation:guid}/changes",async (HttpContext http,string? cursor,ApplicationDbContext db,CancellationToken ct)=>
         {
             var b=Bound(http);
+            if (b.ImportPhotos && cursor?.StartsWith("photos:",StringComparison.Ordinal)==true &&
+                int.TryParse(cursor[7..],out var photoId) && photoId>=0)
+                return await DashboardPhotoSource.Page(db,b,photoId,ct);
             long after=0;
             if (!string.IsNullOrEmpty(cursor) && (!long.TryParse(cursor,out after) || after<0)) return Results.BadRequest();
             var rows=await db.Database.SqlQuery<Row>($"""
@@ -72,7 +75,14 @@ public static class MissionEndpoints
                 ORDER BY seq LIMIT 101
                 """).ToListAsync(ct);
             return Results.Ok(new {Items=rows.Take(100).Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x.Payload)),
-                Next=rows.Count>100 ? rows[99].Seq.ToString(System.Globalization.CultureInfo.InvariantCulture) : null});
+                Next=rows.Count>100 ? rows[99].Seq.ToString(System.Globalization.CultureInfo.InvariantCulture) : b.ImportPhotos ? "photos:0" : null});
+        });
+        group.MapGet("/{operation:guid}/photos/{id:int}",async (HttpContext http,int id,ApplicationDbContext db,DashboardPhotoSource source,CancellationToken ct)=>
+        {
+            var file=await source.Read(db,Bound(http),id,ct);
+            if (file==null) return Results.NotFound();
+            http.Response.Headers["X-Content-Type-Options"]="nosniff";
+            return Results.Bytes(file.Bytes,file.ContentType);
         });
         group.MapPost("/{operation:guid}/documentation",Publish);
     }

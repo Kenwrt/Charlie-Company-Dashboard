@@ -140,6 +140,9 @@ try
     builder.Services.AddMemoryCache();
     builder.Services.AddScoped<OperationAccessService>();
     builder.Services.AddScoped<MissionBridge>();
+    builder.Services.AddScoped<RecoveryQueue>();
+    builder.Services.AddSingleton<DashboardPhotoSource>();
+    builder.Services.AddHostedService<RecoveryWorker>();
     builder.Services.AddHttpClient("MissionViewer",client=>client.Timeout=TimeSpan.FromSeconds(45))
         .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false});
     builder.Services.AddScoped<OperationsReportingService>();
@@ -156,7 +159,8 @@ try
     builder.Services.AddSingleton<EstimateMediaProvider>();
     builder.Services.AddSingleton<EstimateMediaStorage>();
     builder.Services.AddScoped<EstimateMediaWorkspaceService>();
-    builder.Services.AddHostedService<EstimateMediaPilot>();
+    builder.Services.AddSingleton<EstimateMediaPilot>();
+    builder.Services.AddHostedService(sp=>sp.GetRequiredService<EstimateMediaPilot>());
     builder.Services.AddScoped<OperationCatalogService>();
     builder.Services.AddSingleton<OperationalEventBroker>();
     builder.Services.AddScoped<OperationalEventPublisher>();
@@ -247,6 +251,13 @@ try
         app.UseHsts();
     }
     app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+    if (System.Net.IPAddress.TryParse(app.Configuration["Mission:TrustedProxy"],out var proxy))
+    {
+        var forwarded=new ForwardedHeadersOptions { ForwardedHeaders=Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto };
+        forwarded.KnownProxies.Add(proxy);
+        app.UseWhen(ctx=>ctx.Request.Path.StartsWithSegments("/api/v1/mission"),
+            pipeline=>pipeline.UseForwardedHeaders(forwarded));
+    }
     app.UseHttpsRedirection();
     app.Use(async (context, next) =>
     {

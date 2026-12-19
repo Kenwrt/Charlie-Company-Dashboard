@@ -37,3 +37,11 @@ Use a separately approved operation and synthetic records first. Exercise replay
 ## Connected staging
 
 JobTracker includes tools/connected-staging.sh. Pass this Dashboard checkout as its argument on WrightServer Linux. The runner builds the two source trees in an isolated location. Its connected test hosts only the companion routes and the required Dashboard services on loopback HTTPS. It uses synthetic source records and the same viewer authorization and pairing exchange as the Dashboard timeline. No Dashboard production configuration or native CompanyCam worker is loaded. Never supply a shared database or production credential to the test runner.
+
+## Operation recovery
+
+Operations Admin offers separate Mission Tracker and CompanyCam recovery requests per active mapped operation. Only an administrator may queue them. DB01 records the actor and result and permits one unfinished request per destination per operation. Refresh status to see the worker result. Mission acceptance requests a fresh sweep and does not guarantee completion. Missing identifiers, incomplete records and conflicts need review in Mission.
+
+Each binding uses a distinct active local ID, source company, Mission operation, service credential and webhook secret. ProjectsOnly excludes employee assignments from this documentation feed. ImportPhotos appends signed pages of dashboard-managed photos after the estimates and jobs. A new binding gets an initial source refresh. Incoming estimate webhooks only wake the worker. The authenticated scoped provider response supplies the data. Native CompanyCam synchronization operates independently.
+
+CompanyCam recovery only uses CCD-owned links with matching account, location, source description and no native integration. It can create missing projects from linked estimate workspaces. Unlinked photos, uncertain upload acknowledgements and ownership conflicts require review. Recovered photo IDs are excluded from the normal estimate delivery path. CameraStart opts a separately mapped operation into automatic dashboard project creation from that point onward.

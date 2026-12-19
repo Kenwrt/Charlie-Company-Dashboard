@@ -137,6 +137,26 @@ public sealed class EstimateMediaProvider(IHttpClientFactory clients, IOptions<H
         return projectId;
     }
 
+    internal async Task<string> RestorePhotoAsync(string project,MediaBytes media,DateTimeOffset captured,CancellationToken ct)
+    {
+        using var request=new HttpRequestMessage(HttpMethod.Post,$"projects/{Segment(project)}/photos");
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",companyCam.Value.ApplicationKey);
+        using var body=new MultipartFormDataContent();
+        var file=new ByteArrayContent(media.Bytes);
+        file.Headers.ContentType=new MediaTypeHeaderValue(media.ContentType);
+        body.Add(file,"photo[photo_data]","dashboard."+media.Extension);
+        body.Add(new StringContent(captured.ToUniversalTime().ToString("O",CultureInfo.InvariantCulture)),"photo[captured_at]");
+        request.Content=body;
+        using var client=clients.CreateClient("CompanyCam");
+        using var response=await client.SendAsync(request,ct);
+        response.EnsureSuccessStatusCode();
+        using var result=await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct),cancellationToken:ct);
+        var photo=Property(result.RootElement,"data");
+        if (Text(photo,"company_id")!=pilot.Value.SharedCompanyCamAccountId || Text(photo,"project_id")!=project ||
+            Text(photo,"id") is not {Length:>0} id) throw new InvalidDataException();
+        return id;
+    }
+
     internal Task<JsonElement> SaveSourceAsync(EstimateMediaLink link, string locationName, CancellationToken ct) =>
         CamAsync(HttpMethod.Patch, $"projects/{Segment(link.ProjectId!)}/description", new
         {

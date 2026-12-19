@@ -24,7 +24,10 @@ public static class HousecallProWebhookEndpoints
                 var eventType = ReadString(root, "event", "event_type", "type") ?? "housecallpro.event";
                 var message = BuildMessage(eventType, root);
 
-                logger.LogInformation("Received Housecall Pro webhook event {EventType}: {Payload}", eventType, root.ToString());
+                // The webhook is only a wake-up. The authenticated location feed supplies all records.
+                if (eventType.Contains("estimate",StringComparison.OrdinalIgnoreCase) ||
+                    eventType.Contains("quote",StringComparison.OrdinalIgnoreCase))
+                    RecoveryWorker.Notify();
 
                 var dashboardEvent = new DashboardEvent(
                     eventType,

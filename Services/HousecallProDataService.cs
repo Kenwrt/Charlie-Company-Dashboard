@@ -283,7 +283,9 @@ public sealed class HousecallProDataService(
             var bridge=dataScope.ServiceProvider.GetService<MissionBridge>();
             if (bridge?.Binding(operation.Id) is { } binding)
             {
-                var rows=estimates.Select(x=>Dispatch(x,false,binding)).Concat(jobs.Select(x=>Dispatch(x,true,binding)));
+                if (connection.CompanyId!=null && connection.CompanyId!=binding.Account) throw new InvalidDataException();
+                var rows=estimates.Where(x=>Text(x,"company_id")==binding.Account).Select(x=>Dispatch(x,false,binding))
+                    .Concat(jobs.Where(x=>Text(x,"company_id")==binding.Account).Select(x=>Dispatch(x,true,binding)));
                 await bridge.StoreAsync(binding,rows,cancellationToken);
             }
         }
@@ -665,6 +667,24 @@ public sealed class HousecallProDataService(
     }
     private static string? CustomerValue(JsonElement item, string name) =>
         item.TryGetProperty("customer", out var customer) ? Text(customer, name) : null;
+    internal async Task RecentMissionAsync(MissionBinding binding,MissionBridge bridge,CancellationToken ct)
+    {
+        if (!settings.Ccvg.Enabled || string.IsNullOrWhiteSpace(settings.Ccvg.ApiKey)) return;
+        var estimates=await GetPagesAsync(settings.EstimatesEndpoint+"?sort_by=created_at&sort_direction=desc",
+            "estimates",new HcpConnection(settings.Ccvg.ApiKey,binding.Account),ct,1);
+        await bridge.StoreAsync(binding,estimates.Select(x=>Dispatch(x,false,binding)),ct);
+    }
+
+    internal async Task RecoverMissionAsync(MissionBinding binding,MissionBridge bridge,CancellationToken ct)
+    {
+        var connection=new HcpConnection(settings.Ccvg.ApiKey,binding.Account);
+        if (!settings.Ccvg.Enabled || string.IsNullOrWhiteSpace(settings.Ccvg.ApiKey)) throw new InvalidOperationException();
+        var estimates=await GetPagesAsync(settings.EstimatesEndpoint,"estimates",connection,ct,int.MaxValue);
+        var jobs=await GetPagesAsync(settings.JobsEndpoint,"jobs",connection,ct,int.MaxValue);
+        await bridge.StoreAsync(binding,estimates.Select(x=>Dispatch(x,false,binding)).Concat(jobs.Select(x=>Dispatch(x,true,binding))),ct,false);
+        await bridge.SignalAsync(binding,"resync",ct);
+    }
+
     private static MissionDispatch? Dispatch(JsonElement row,bool job,MissionBinding binding)
     {
         static JsonElement[]? List(JsonElement obj,string key) =>
@@ -683,13 +703,22 @@ public sealed class HousecallProDataService(
             .OfType<DateTimeOffset>().Distinct().Order().ToArray();
         var appointment=NestedDate(row,"schedule","scheduled_start") ?? (visits is {Length:>0} ? visits[0] : null);
         var number=job ? Text(row,"invoice_number") ?? Text(row,"job_number") : Text(row,"estimate_number") ?? Text(row,"number");
-        var status=job ? Text(row,"work_status") : Text(row,"status") ?? FirstOptionText(row,"status");
+        var status=(job ? Text(row,"work_status") : Text(row,"status") ?? FirstOptionText(row,"status")) ?? "Open";
         var primary=Text(row,"assigned_employee_id") ?? employees switch { {Length:0}=>"", {Length:1}=>employees[0], _=>null };
         var name=FirstNonEmpty(CustomerValue(row,"display_name"),CustomerName(row),CustomerValue(row,"company"));
         var phone=FirstNonEmpty(CustomerValue(row,"mobile_number"),CustomerValue(row,"phone_number"),CustomerValue(row,"home_number"));
-        return new($"{id}:{version:O}",id,customer,name ?? "",Address(row) ?? CustomerAddress(row) ?? "",
+        var site=Address(row) ?? CustomerAddress(row) ?? "";
+        if (row.TryGetProperty("address",out var address) && address.ValueKind==JsonValueKind.Object &&
+            Text(address,"city") is string city && Text(address,"state") is string state &&
+            (Text(address,"street") ?? Text(address,"street_line_1") ?? Text(address,"address_line_1")) is string street)
+        {
+            var street2=Text(address,"street_line_2") ?? Text(address,"address_line_2");
+            var postal=Text(address,"zip") ?? Text(address,"postal_code");
+            site=string.Join(", ",new[]{street,street2,city,(state+" "+postal).Trim()}.OfType<string>());
+        }
+        return new($"{id}:{version:O}",id,customer,name ?? "",site,
             job ? 1 : 0,number ?? "",appointment,Text(row,"original_estimate_id"),status ?? "",version.Value,
-            options,primary,visits,employees,Date(row,"deleted_at")!=null,phone,CustomerValue(row,"email"));
+            options,binding.ProjectsOnly ? null : primary,visits,binding.ProjectsOnly ? null : employees,Date(row,"deleted_at")!=null,phone,CustomerValue(row,"email"));
     }
 
     private static string? CustomerAddress(JsonElement item)

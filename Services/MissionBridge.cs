@@ -20,6 +20,9 @@ public sealed class MissionBinding
     public string Account {get;set;}="";
     public string Credential {get;set;}="";
     public string WebhookSecret {get;set;}="";
+    public DateTimeOffset? CameraStart {get;set;}
+    public bool ProjectsOnly {get;set;}
+    public bool ImportPhotos {get;set;}
     public bool Publish {get;set;}
     public bool Viewing {get;set;}
     public bool Extended {get;set;}
@@ -38,7 +41,7 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
         var b=all.Single(x=>x.LocalId==localId);
         return b.LocalId>0 && b.Operation!=Guid.Empty && b.Organization!=Guid.Empty &&
             !string.IsNullOrWhiteSpace(b.Account) && b.Credential.Length>=32 &&
-            all.Count(x=>x.Operation==b.Operation || x.Credential==b.Credential)==1 ? b : null;
+            all.Count(x=>x.Operation==b.Operation || x.Credential==b.Credential || x.Account==b.Account || (b.WebhookSecret.Length>0 && x.WebhookSecret==b.WebhookSecret))==1 ? b : null;
     }
 
     public async Task<MissionBinding?> Active(Guid operation,CancellationToken ct)
@@ -88,7 +91,7 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
         return client;
     }
 
-    public async Task StoreAsync(MissionBinding b,IEnumerable<MissionDispatch?> rows,CancellationToken ct)
+    public async Task StoreAsync(MissionBinding b,IEnumerable<MissionDispatch?> rows,CancellationToken ct,bool notify=true)
     {
         if (await Active(b.Operation,ct)==null) return;
         await using var db=await factory.CreateDbContextAsync(ct);
@@ -110,13 +113,23 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
         }
         if (changed==0) return;
         log.LogInformation("Mission schedule updated {Count} records for {Operation}",changed,b.Operation);
-        if (b.WebhookSecret.Length<32) return;
+        if (notify) await SignalAsync(b,"refresh",ct);
+    }
+
+    public async Task SignalAsync(MissionBinding b,string action,CancellationToken ct)
+    {
+        if (action is not ("resync" or "refresh")) throw new InvalidOperationException();
+        if (b.WebhookSecret.Length<32)
+        {
+            if (action=="resync") throw new InvalidOperationException();
+            return;
+        }
         var id=Guid.NewGuid();
         var stamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        using var request=new HttpRequestMessage(HttpMethod.Post,$"api/v1/mission/operations/{b.Operation:D}/refresh/{id:D}");
+        using var request=new HttpRequestMessage(HttpMethod.Post,$"api/v1/mission/operations/{b.Operation:D}/{action}/{id:D}");
         request.Headers.Add("X-Mission-Time",stamp);
         request.Headers.Add("X-Mission-Signature",Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.WebhookSecret),
-            Encoding.UTF8.GetBytes($"refresh.{b.Operation:D}.{id:D}.{stamp}"))));
+            Encoding.UTF8.GetBytes($"{action}.{b.Operation:D}.{id:D}.{stamp}"))));
         using var client=Client();
         using var response=await client.SendAsync(request,ct);
         response.EnsureSuccessStatusCode();

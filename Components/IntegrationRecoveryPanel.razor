@@ -1,0 +1,59 @@
+@using CharleyCompany.Dashboard.Web.Services
+@using CharleyCompany.Dashboard.Web.Data
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@inject RecoveryQueue Queue
+@inject MissionBridge Bridge
+@inject IDbContextFactory<ApplicationDbContext> Factory
+
+<AuthorizeView Roles="@ApplicationRoles.Administrator">
+<section class="card card-body mb-3">
+    <h2 class="h5">Integration recovery</h2>
+    <label class="form-label">Operation
+        <select class="form-select" @bind="operation" @bind:after="Refresh" disabled="@busy">
+            <option value="0">Choose an operation</option>
+            @foreach (var op in operations) { <option value="@op.Id">@op.EffectiveDisplayName</option> }
+        </select>
+    </label>
+    <p>Recover customers, estimates and linked photos for the selected operation. CompanyCam recovery applies only to dashboard-managed projects. Native sync is unchanged.</p>
+    @if (operation!=0 && !Ready) { <p role="status">No Housecall Pro location mapped to this operation.</p> }
+    <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("Mission")'>Re-sync Mission Tracker</button>
+        <button class="btn btn-outline-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("CompanyCam")'>Re-sync CompanyCam</button>
+        <button class="btn btn-link" disabled="@(busy || operation==0)" @onclick="Refresh">Refresh status</button>
+    </div>
+    <p role="status">@message</p>
+    @foreach (var r in requests) { <small>@r.Requested.ToString("u") · @r.Destination · @r.Result</small> }
+</section>
+</AuthorizeView>
+@code {
+    List<LocalOperation> operations=[];
+    List<RecoveryQueue.Request> requests=[];
+    int operation;
+    bool busy;
+    bool Ready=>operation>0 && Bridge.Binding(operation)!=null;
+    string message="";
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db=await Factory.CreateDbContextAsync();
+        operations=await db.LocalOperations.AsNoTracking().Where(o=>o.IsActive).OrderBy(o=>o.Name).ToListAsync();
+    }
+    async Task Refresh()
+    {
+        message="";
+        requests=operation==0 ? [] : await Queue.Recent(operation);
+    }
+    async Task Run(string target)
+    {
+        if (!Ready || busy) return;
+        busy=true;
+        try
+        {
+            var added=await Queue.Queue(operation,target);
+            await Refresh();
+            message=added ? "Recovery queued." : "Recovery is already queued or running.";
+        }
+        catch { message="Could not queue recovery. Check access and connection settings."; }
+        finally { busy=false; }
+    }
+}
