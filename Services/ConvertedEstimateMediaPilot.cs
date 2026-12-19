@@ -23,7 +23,12 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
     {
         var options = OptionIds(estimate);
         var matches = jobs.Where(job => CopiedOptions(job).Any(options.Contains)
-            || Text(job, "original_estimate_id") is { } original && options.Contains(original)).Take(2).ToArray();
+            || Text(job, "original_estimate_id") is { } original && options.Contains(original)).ToArray();
+        // A canceled copy must not block its active replacement. Keep a sole inactive
+        // match for archiving photos without renaming or posting to that job.
+        var active = matches.Where(j => Text(j,"deleted_at")==null && Text(j,"canceled_at")==null &&
+            Text(j,"work_status")?.Contains("cancel",StringComparison.OrdinalIgnoreCase)!=true).ToArray();
+        if (active.Length>0) matches=active;
         return matches.Length switch
         {
             0 => null,
@@ -76,6 +81,8 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
         var source = $"CCD source record | Housecall Pro location: {locationName} | Location ID: {target.CompanyId} | Estimate ID: {target.EstimateId}";
         if (!Owns(project,account,target.ProjectId,source))
             throw new PilotMediaException("The CompanyCam project link or integration ownership needs review.");
+        var inactive=Text(job,"deleted_at")!=null || Text(job,"canceled_at")!=null ||
+            Text(job,"work_status")?.Contains("cancel",StringComparison.OrdinalIgnoreCase)==true;
         var photos = await provider.ReadMediaAsync(target.ProjectId, "photos", ct);
         await using var gallery=factory==null ? null : await factory.CreateDbContextAsync(ct);
         EstimateMediaLink? link=null;
@@ -86,9 +93,11 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
                 Text(address,"city"),Text(address,"state"),Text(address,"zip")}.OfType<string>());
             link=await EstimatorGallery.Link(gallery,operation,target.CompanyId,target.EstimateId,estimateNumber,name,site,target.ProjectId,ct);
             var quote=await gallery.Set<QuoteCase>().SingleAsync(q=>q.Id==link.QuoteId && q.LocalOperationId==operation,ct);
-            if (!string.IsNullOrWhiteSpace(quote.HousecallProJobId) && quote.HousecallProJobId!=target.JobId)
+            if (!inactive && !string.IsNullOrWhiteSpace(quote.HousecallProJobId) && quote.HousecallProJobId!=target.JobId)
                 throw new PilotMediaException("The estimate links to another job.");
-            quote.HousecallProJobId=target.JobId;
+            if (!inactive) quote.HousecallProJobId=target.JobId;
+            else if (quote.HousecallProJobId==target.JobId && !HasJobBinding(target.CompanyId,target.EstimateId))
+                quote.HousecallProJobId=null;
             await gallery.SaveChangesAsync(ct);
             var existing=await gallery.Set<EstimateMediaItem>().Where(x=>x.LinkId==link.Id && x.Kind=="photo").ToListAsync(ct);
             var restored=await gallery.Database.SqlQuery<string>($"""
@@ -104,6 +113,7 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
                 await EstimatorGallery.Save(gallery,storage,link.Id,file.Id,file.CapturedAt,media,"Gallery",ct);
             }
         }
+        if (inactive) return;
         if (Property(job, "canceled_at").ValueKind != JsonValueKind.Null ||
             Property(job, "deleted_at").ValueKind != JsonValueKind.Null ||
             !DateTimeOffset.TryParse(Text(job, "created_at"), CultureInfo.InvariantCulture,

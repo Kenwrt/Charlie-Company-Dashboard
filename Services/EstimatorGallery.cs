@@ -101,9 +101,10 @@ internal static class EstimatorGallery
             var jobs=await db.Database.SqlQuery<string>($"""
                 SELECT external_id AS "Value" FROM mission_dispatch WHERE operation={binding.Operation}
                 AND local_id={binding.LocalId} AND account={binding.Account} AND kind=1 AND payload->>'Deleted'='false'
+                AND lower(coalesce(payload->>'Status','')) NOT LIKE '%cancel%'
                 AND payload->>'CustomerId'={item.CustomerId} AND payload->>'OriginalEstimateId'=ANY({parents})
                 """).Take(2).ToArrayAsync(ct);
-            if (jobs.Length>1) return Results.Conflict();
+            // With multiple jobs an estimate photo belongs in the gallery only.
             if (jobs.Length==1)
             {
                 jobId=jobs[0];
@@ -117,7 +118,7 @@ internal static class EstimatorGallery
             if (Text(Property(job,"customer"),"id")!=item.CustomerId ||
                 !DateTimeOffset.TryParse(Text(job,"created_at"),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var created))
                 return Results.Conflict();
-            deliver=pic.CapturedAt>=created && Property(job,"canceled_at").ValueKind==JsonValueKind.Null &&
+            deliver=pic.CapturedAt>=created && Text(job,"work_status")?.Contains("cancel",StringComparison.OrdinalIgnoreCase)!=true && Property(job,"canceled_at").ValueKind==JsonValueKind.Null &&
                 Property(job,"deleted_at").ValueKind==JsonValueKind.Null;
         }
         EstimateMediaItem? row=null;
