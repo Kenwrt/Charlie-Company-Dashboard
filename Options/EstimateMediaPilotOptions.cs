@@ -12,7 +12,7 @@ public sealed class EstimateMediaPilotOptions
     public bool NashvilleEnabled => !string.IsNullOrWhiteSpace(NashvilleCompanyId) && NashvilleStartAfterUtc.HasValue;
 
     public bool IncludesOperation(string slug) =>
-        slug == "murfreesboro" || (slug == "nashville" && NashvilleEnabled);
+        slug == "knoxville" || slug == "murfreesboro" || (slug == "nashville" && NashvilleEnabled);
 
     public ConvertedEstimateMediaOptions? ConvertedEstimate { get; set; }
 }

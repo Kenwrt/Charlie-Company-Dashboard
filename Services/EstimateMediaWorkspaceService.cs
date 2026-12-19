@@ -19,9 +19,9 @@ public sealed class EstimateMediaWorkspaceService(
         await using var db = await database.CreateDbContextAsync(ct);
         var link = await ScopedLinkAsync(db, user, quoteId, ct);
         if (link is null) return null;
-        var media = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == link.Id && row.RemovedAt == null)
+        var media = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == link.Id && row.State!="Storing" && row.RemovedAt == null)
             .OrderByDescending(row => row.CapturedAt)
-            .Select(row => new EstimateMediaViewItem(row.Id, row.Kind, row.CapturedAt, row.State, row.TargetOptionId))
+            .Select(row => new EstimateMediaViewItem(row.Id, row.Kind, row.CapturedAt, row.State, row.TargetOptionId,row.SourceId.StartsWith("mission-")))
             .ToListAsync(ct);
         var choices = new List<EstimateMediaOption>();
         string? issue = link.Issue;
@@ -62,7 +62,7 @@ public sealed class EstimateMediaWorkspaceService(
         await using var transaction = await db.Database.BeginTransactionAsync();
         var removedAt = DateTimeOffset.UtcNow;
         if (await db.Set<EstimateMediaItem>().Where(row => row.Id == photoId && (row.Kind == "photo" || row.Kind == "design") &&
-                row.LinkId == link.Id && row.RemovedAt == null)
+                row.LinkId == link.Id && row.State!="Storing" && row.RemovedAt == null)
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.RemovedAt, removedAt)) == 0) return;
         var status = await db.Set<QuoteCase>().Where(row => row.Id == quoteId).Select(row => row.Status).SingleAsync();
         db.QuoteAuditEvents.Add(new QuoteAuditEvent
@@ -168,5 +168,5 @@ public sealed class EstimateMediaWorkspaceService(
 
 public sealed record EstimateMediaView(string? ProjectId, string State, string? Issue,
     IReadOnlyList<EstimateMediaViewItem> Media, IReadOnlyList<EstimateMediaOption> Options, bool CanSend);
-public sealed record EstimateMediaViewItem(int Id, string Kind, DateTimeOffset CapturedAt, string State, string? OptionId);
+public sealed record EstimateMediaViewItem(int Id, string Kind, DateTimeOffset CapturedAt, string State, string? OptionId,bool Mission=false);
 public sealed record EstimateMediaOption(string Id, string Name);

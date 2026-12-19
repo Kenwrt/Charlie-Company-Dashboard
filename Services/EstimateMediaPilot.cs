@@ -83,9 +83,15 @@ public sealed partial class EstimateMediaPilot(
         string account, DateTimeOffset start, CancellationToken ct)
     {
         var nashville = operation.Slug == NashvilleSlug;
+        var eligibleAfter=nashville ? options.Value.NashvilleStartAfterUtc ?? start : start;
+        await db.Set<EstimateMediaLink>().Where(l=>l.LocalOperationId==operation.Id && l.CompanyId==company &&
+            l.State=="Gallery" && l.ProjectId==null && db.HousecallProEstimates.Any(e=>e.LocalOperationId==operation.Id &&
+                e.ExternalId==l.EstimateId && e.EstimateDate>=eligibleAfter) && db.Set<QuoteCase>().Any(q=>
+                q.Id==l.QuoteId && q.LocalOperationId==operation.Id && q.CompanyCamProjectId==null))
+            .ExecuteUpdateAsync(update=>update.SetProperty(x=>x.State,"Pending"),ct);
         var locationName = nashville ? "Nashville" : operation.Slug==OperationSlug ? "Murfreesboro" : operation.EffectiveDisplayName;
         var conversion = options.Value.ConvertedEstimate;
-        var handoff = new ConvertedEstimateMediaPilot(provider, storage);
+        var handoff = new ConvertedEstimateMediaPilot(provider, storage,database,operation.Id);
         var progressAfter = nashville ? options.Value.NashvilleStartAfterUtc : options.Value.DiscoverConversions
             ? options.Value.ConversionProgressAfterUtc ?? throw new PilotMediaException("Configure the conversion progress cutoff.")
             : (DateTimeOffset?)null;
@@ -134,7 +140,7 @@ public sealed partial class EstimateMediaPilot(
 
         var ids = await db.Set<EstimateMediaLink>().AsNoTracking()
             .Where(row => row.LocalOperationId == operation.Id && row.CompanyId == company &&
-                row.EstimateId != convertedEstimateId)
+                row.EstimateId != convertedEstimateId && row.State!="Gallery")
             .OrderBy(row => row.Id).Select(row => row.Id).ToListAsync(ct);
         foreach (var id in ids)
         {
@@ -256,7 +262,7 @@ public sealed partial class EstimateMediaPilot(
             db.Add(new EstimateMediaItem { LinkId = id, Kind = source.Kind, SourceId = source.Id, CapturedAt = source.CapturedAt });
         await db.SaveChangesAsync(ct);
 
-        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id && row.RemovedAt == null).ToListAsync(ct);
+        var rows = await db.Set<EstimateMediaItem>().AsNoTracking().Where(row => row.LinkId == id && !row.SourceId.StartsWith("mission-") && row.RemovedAt == null).ToListAsync(ct);
         var lookup = sources.ToDictionary(row => (row.Kind, row.Id));
         string? issue = null;
         foreach (var row in rows)

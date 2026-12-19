@@ -33,13 +33,17 @@ public static class MissionEndpoints
                 !auth.StartsWith("Bearer ",StringComparison.Ordinal) || auth.Length!=71 || !auth[7..].All(Uri.IsHexDigit))
                 return Results.Unauthorized();
             byte[] body=[];
-            if (HttpMethods.IsPost(req.Method))
+            var image=HttpMethods.IsPost(req.Method) && req.Path.Value!.EndsWith("/estimator-photo",StringComparison.OrdinalIgnoreCase);
+            if (image && (!b.Publish || req.ContentLength is not (>=1 and <=23000000) || !req.HasJsonContentType()))
+                return Results.BadRequest();
+            if (!image && HttpMethods.IsPost(req.Method))
             {
                 if (req.ContentLength is not (>=1 and <=4096) || !req.HasJsonContentType()) return Results.BadRequest();
                 body=new byte[(int)req.ContentLength.Value];
                 await req.Body.ReadExactlyAsync(body,ct);
             }
-            var digest=Convert.ToHexString(SHA256.HashData(body));
+            var digest=image ? req.Headers["X-Mission-Digest"].ToString() : Convert.ToHexString(SHA256.HashData(body));
+            if (digest.Length!=64 || !digest.All(Uri.IsHexDigit)) return Results.BadRequest();
             var message=$"{req.Method}\n{req.PathBase}{req.Path}{req.QueryString}\n{b.Organization:D}\n{b.Account}\n{stamp}\n{nonce}\n{digest}";
             var signature=HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.Credential),Encoding.UTF8.GetBytes(message));
             if (!CryptographicOperations.FixedTimeEquals(signature,Convert.FromHexString(auth[7..]))) return Results.Unauthorized();
@@ -47,6 +51,13 @@ public static class MissionEndpoints
                 INSERT INTO mission_nonce(operation,nonce) VALUES ({operation},{id}) ON CONFLICT DO NOTHING
                 """,ct)!=1) return Results.Conflict();
             await db.Database.ExecuteSqlRawAsync("DELETE FROM mission_nonce WHERE received < now() - interval '15 minutes'",ct);
+            if (image)
+            {
+                body=new byte[(int)req.ContentLength!.Value];
+                await req.Body.ReadExactlyAsync(body,ct);
+                if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(body),Convert.FromHexString(digest)))
+                    return Results.Unauthorized();
+            }
             http.Items[typeof(MissionBinding)]=b;
             http.Items[typeof(Reference)]=body;
             var result=await next(context);
@@ -83,6 +94,15 @@ public static class MissionEndpoints
             if (file==null) return Results.NotFound();
             http.Response.Headers["X-Content-Type-Options"]="nosniff";
             return Results.Bytes(file.Bytes,file.ContentType);
+        });
+        group.MapPost("/{operation:guid}/estimator-photo",async (HttpContext http,ApplicationDbContext db,
+            EstimateMediaProvider provider,EstimateMediaStorage storage,CancellationToken ct)=>
+        {
+            MissionPicture? picture;
+            try { picture=JsonSerializer.Deserialize<MissionPicture>((byte[])http.Items[typeof(Reference)]!,JsonSerializerOptions.Web); }
+            catch (JsonException) { return Results.BadRequest(); }
+            if (picture==null) return Results.BadRequest();
+            return await EstimatorGallery.Receive(db,Bound(http),provider,storage,picture,ct);
         });
         group.MapPost("/{operation:guid}/documentation",Publish);
     }

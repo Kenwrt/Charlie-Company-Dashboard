@@ -16,9 +16,12 @@ public sealed class DashboardPhotoSource(EstimateMediaStorage storage,IConfigura
     static IQueryable<ExportPhoto> Query(ApplicationDbContext db,MissionBinding b)
     {
         var media=from item in db.Set<EstimateMediaItem>().AsNoTracking()
-            where item.Link.LocalOperationId==b.LocalId && item.Link.CompanyId==b.Account &&
-                item.Kind=="photo" && item.RemovedAt==null
-            select new ExportPhoto{Id=item.Id*2,Kind=0,ExternalId=item.Link.EstimateId,CapturedAt=item.CapturedAt};
+            join workspace in db.Set<QuoteCase>() on item.Link.QuoteId equals workspace.Id
+            where workspace.LocalOperationId==b.LocalId && workspace.HousecallProQuoteId==item.Link.EstimateId &&
+                item.Link.LocalOperationId==b.LocalId && item.Link.CompanyId==b.Account &&
+                item.Kind=="photo" && !item.SourceId.StartsWith("mission-") && item.State!="Storing" && item.RemovedAt==null
+            let job=item.State=="JobPosted" && !string.IsNullOrEmpty(workspace.HousecallProJobId)
+            select new ExportPhoto{Id=item.Id*2,Kind=job?1:0,ExternalId=job?workspace.HousecallProJobId!:item.Link.EstimateId,CapturedAt=item.CapturedAt};
         var tasks=from photo in db.Set<QuoteProjectTaskPhoto>().AsNoTracking()
             let quote=photo.QuoteProjectTask.QuoteCase
             where quote.LocalOperationId==b.LocalId && photo.RemovedAt==null &&
@@ -42,7 +45,7 @@ public sealed class DashboardPhotoSource(EstimateMediaStorage storage,IConfigura
         if (id%2==0)
         {
             var item=await db.Set<EstimateMediaItem>().AsNoTracking().SingleOrDefaultAsync(x=>
-                x.Id==id/2 && x.Kind=="photo" && x.RemovedAt==null && x.Link.LocalOperationId==b.LocalId &&
+                x.Id==id/2 && x.Kind=="photo" && !x.SourceId.StartsWith("mission-") && x.RemovedAt==null && x.Link.LocalOperationId==b.LocalId &&
                 x.Link.CompanyId==b.Account,ct);
             return item==null ? null : await storage.ReadAsync(item,ct);
         }

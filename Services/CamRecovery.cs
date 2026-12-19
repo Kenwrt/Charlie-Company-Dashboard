@@ -37,6 +37,7 @@ public sealed partial class EstimateMediaPilot
             {
                 try
                 {
+                    if (link.State=="Gallery") { review++; continue; }
                     if (link.ProjectId==null || link.State=="Unlabeled")
                     {
                         await SyncAsync(link.Id,account,null,null,new ConvertedEstimateMediaPilot(provider,storage),location,ct);
@@ -48,12 +49,10 @@ public sealed partial class EstimateMediaPilot
                         q.HousecallProQuoteId==link.EstimateId,ct)) { review++; continue; }
                     var remote=await provider.ProjectAsync(project,ct);
                     var marker=$"CCD source record | Housecall Pro location: {location} | Location ID: {company} | Estimate ID: {link.EstimateId}";
-                    if (Text(remote,"company_id")!=account || Text(remote,"id")!=project ||
-                        Text(remote,"description")?.Split('\n')[0].TrimEnd('\r')!=marker ||
-                        Property(remote,"integrations").ValueKind!=JsonValueKind.Array || Array(remote,"integrations").Length!=0)
+                    if (!ConvertedEstimateMediaPilot.Owns(remote,account,project,marker))
                     { review++; continue; }
                     var known=(await provider.ReadMediaAsync(project,"photos",ct)).Select(x=>x.Id).ToHashSet();
-                    var originals=await db.Set<EstimateMediaItem>().Where(i=>i.LinkId==link.Id && i.Kind=="photo" &&
+                    var originals=await db.Set<EstimateMediaItem>().Where(i=>i.LinkId==link.Id && i.Kind=="photo" && !i.SourceId.StartsWith("mission-") &&
                         i.RemovedAt==null).Select(i=>new {i.Id,i.CapturedAt,i.SourceId}).ToArrayAsync(ct);
                     var local=await db.Set<QuoteProjectTaskPhoto>().Where(p=>p.QuoteProjectTask.QuoteCaseId==link.QuoteId &&
                         p.RemovedAt==null && !p.RequirementKey.StartsWith("companycam-")).Select(p=>new {p.Id,p.CapturedAt}).ToArrayAsync(ct);

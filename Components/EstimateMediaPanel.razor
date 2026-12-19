@@ -4,13 +4,13 @@
 @inject ILogger<EstimateMediaPanel> Logger
 
 <details class="border rounded p-3 my-3">
-    <summary class="fw-semibold">@(TaskId is null ? "Photos & Videos" : "Choose CompanyCam design photos")</summary>
+    <summary class="fw-semibold">@(TaskId is null ? "General photos and videos" : "Choose design photos")</summary>
     <button type="button" class="btn btn-outline-secondary my-2" disabled="@busy" @onclick="LoadAsync">
-        @(loaded ? "Refresh media" : "Load CompanyCam media")
+        @(loaded ? "Refresh media" : "Load gallery")
     </button>
     @if (loaded && view is null)
     {
-        <p>CompanyCam media has not been linked to this estimate.</p>
+        <p>No project photos have been linked to this estimate.</p>
     }
     @if (view is { } state)
     {
@@ -37,13 +37,13 @@
                 <div class="col-lg-4 col-md-6" @key="item.Id">
                     @if (item.Kind is "photo" or "design")
                     {
-                        <a href="@url"><img src="@url" class="img-fluid rounded" loading="lazy" alt="@(item.Kind == "design" ? "CentCom design image" : "CompanyCam estimate photo")" /></a>
+                        <a href="@url"><img src="@url" class="img-fluid rounded" loading="lazy" alt="@(item.Kind == "design" ? "CentCom design image" : "Project photo")" /></a>
                     }
                     else
                     {
                         <video class="w-100 rounded" controls preload="none" src="@url"></video>
                     }
-                    <p class="small mt-2">@(item.Kind == "design" ? "CentCom design preview" : $"Captured {item.CapturedAt:yyyy-MM-dd HH:mm} UTC")</p>
+                    <p class="small mt-2">@(item.Kind == "design" ? "CentCom design preview" : $"{(item.Mission ? "Mission Tracker" : "CompanyCam")} · {item.CapturedAt:yyyy-MM-dd HH:mm} UTC")</p>
                     @if (TaskId.HasValue)
                     {
                         <label><input type="checkbox" disabled="@(busy || selection.Count >= 2 && !selection.Contains(item.Id))"
@@ -138,6 +138,9 @@
 
     private static string DeliveryLabel(string state) => state switch
     {
+        "Gallery" => "Estimate gallery",
+        "JobPosted" => "Attached to Housecall Pro job",
+        "JobPending" => "Job attachment pending confirmation",
         "Posted" => "Posted to Housecall Pro",
         "Sending" => "Awaiting Housecall Pro confirmation",
         _ => "Available in CCD · awaiting Housecall Pro upload"

@@ -1,4 +1,6 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using CharleyCompany.Dashboard.Web.Data;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CharleyCompany.Dashboard.Web.Options;
@@ -6,8 +8,17 @@ using static CharleyCompany.Dashboard.Web.Services.EstimateMediaProvider;
 
 namespace CharleyCompany.Dashboard.Web.Services;
 
-internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider, EstimateMediaStorage storage)
+internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider, EstimateMediaStorage storage, IDbContextFactory<ApplicationDbContext>? factory=null,int operation=0)
 {
+    internal static bool Owns(JsonElement project,string account,string projectId,string marker)
+    {
+        var first=Text(project,"description")?.Split('\n')[0].Trim();
+        // CompanyCam returns the original one-line marker as a rich-text paragraph.
+        return Text(project,"id")==projectId && Text(project,"company_id")==account &&
+            (first==marker || first=="<p>"+marker+"</p>") &&
+            Property(project,"integrations").ValueKind==JsonValueKind.Array && Array(project,"integrations").Length==0;
+    }
+
     internal static string? FindJob(JsonElement estimate, IReadOnlyList<JsonElement> jobs)
     {
         var options = OptionIds(estimate);
@@ -61,19 +72,44 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
             string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(estimateNumber) || string.IsNullOrWhiteSpace(jobNumber))
             throw new PilotMediaException("Housecall Pro did not confirm the exact estimate options copied to this job.");
 
+        var project = await provider.ProjectAsync(target.ProjectId, ct);
+        var source = $"CCD source record | Housecall Pro location: {locationName} | Location ID: {target.CompanyId} | Estimate ID: {target.EstimateId}";
+        if (!Owns(project,account,target.ProjectId,source))
+            throw new PilotMediaException("The CompanyCam project link or integration ownership needs review.");
+        var photos = await provider.ReadMediaAsync(target.ProjectId, "photos", ct);
+        await using var gallery=factory==null ? null : await factory.CreateDbContextAsync(ct);
+        EstimateMediaLink? link=null;
+        if (gallery!=null && operation>0)
+        {
+            var address=Property(estimate,"address");
+            var site=string.Join(", ",new[]{Text(address,"street") ?? Text(address,"street_line_1"),
+                Text(address,"city"),Text(address,"state"),Text(address,"zip")}.OfType<string>());
+            link=await EstimatorGallery.Link(gallery,operation,target.CompanyId,target.EstimateId,estimateNumber,name,site,target.ProjectId,ct);
+            var quote=await gallery.Set<QuoteCase>().SingleAsync(q=>q.Id==link.QuoteId && q.LocalOperationId==operation,ct);
+            if (!string.IsNullOrWhiteSpace(quote.HousecallProJobId) && quote.HousecallProJobId!=target.JobId)
+                throw new PilotMediaException("The estimate links to another job.");
+            quote.HousecallProJobId=target.JobId;
+            await gallery.SaveChangesAsync(ct);
+            var existing=await gallery.Set<EstimateMediaItem>().Where(x=>x.LinkId==link.Id && x.Kind=="photo").ToListAsync(ct);
+            var restored=await gallery.Database.SqlQuery<string>($"""
+                SELECT remote_id AS "Value" FROM cam_recovery_photo WHERE local_id={operation}
+                AND project={target.ProjectId} AND remote_id IS NOT NULL
+                """).ToArrayAsync(ct);
+            photos=photos.Where(x=>!restored.Contains(x.Id)).DistinctBy(x=>x.Id).ToArray();
+            foreach (var file in photos)
+            {
+                var previous=existing.FirstOrDefault(x=>x.SourceId==file.Id);
+                if (previous!=null && (previous.RemovedAt!=null || storage.Contains(previous) && previous.State!="Storing")) continue;
+                var media=await provider.DownloadAsync(file,ct);
+                await EstimatorGallery.Save(gallery,storage,link.Id,file.Id,file.CapturedAt,media,"Gallery",ct);
+            }
+        }
         if (Property(job, "canceled_at").ValueKind != JsonValueKind.Null ||
             Property(job, "deleted_at").ValueKind != JsonValueKind.Null ||
             !DateTimeOffset.TryParse(Text(job, "created_at"), CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var jobCreated))
             throw new PilotMediaException("The converted job must be active and have a verified creation time.");
         if (jobCreated > cutoff) cutoff = jobCreated;
-
-        var project = await provider.ProjectAsync(target.ProjectId, ct);
-        var source = $"CCD source record | Housecall Pro location: {locationName} | Location ID: {target.CompanyId} | Estimate ID: {target.EstimateId}";
-        if (Text(project, "id") != target.ProjectId || Text(project, "company_id") != account ||
-            Text(project, "description")?.Split('\n')[0].TrimEnd('\r') != source ||
-            Property(project, "integrations").ValueKind != JsonValueKind.Array || Array(project, "integrations").Length != 0)
-            throw new PilotMediaException("The CompanyCam project link or integration ownership needs review.");
 
         var binding = BindingPath(target.CompanyId, target.EstimateId);
         Directory.CreateDirectory(Path.GetDirectoryName(binding)!);
@@ -107,14 +143,24 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
                 throw new PilotMediaException("The CompanyCam project rename could not be verified.");
         }
 
-        var photos = await provider.ReadMediaAsync(target.ProjectId, "photos", ct);
-        foreach (var photo in photos.Where(item => item.CreatedAt >= cutoff && sentEstimatePhotos?.Contains(item.Id) != true).DistinctBy(item => item.Id))
+        foreach (var photo in photos.Where(item => (item.CreatedAt ?? item.CapturedAt) >= cutoff && item.CapturedAt>=jobCreated && sentEstimatePhotos?.Contains(item.Id) != true).DistinctBy(item => item.Id))
         {
-            var media = await provider.DownloadAsync(photo, ct);
+            var stored=gallery==null || link==null ? null : await gallery.Set<EstimateMediaItem>()
+                .SingleOrDefaultAsync(x=>x.LinkId==link.Id && x.Kind=="photo" && x.SourceId==photo.Id,ct);
+            if (stored?.RemovedAt!=null) continue;
+            var media = (stored==null ? null : await storage.ReadAsync(stored,ct)) ?? await provider.DownloadAsync(photo,ct);
             var digest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
                 new[] { target.CompanyId, target.EstimateId, target.JobId, target.ProjectId, photo.Id })));
             var filename = $"ccd-progress-{digest[..32]}.{media.Extension}";
-            if (EstimateMediaPilot.FindAttachment(job, filename) is not null) continue;
+            if (EstimateMediaPilot.FindAttachment(job, filename) is string confirmed)
+            {
+                if (stored!=null && stored.State!="JobPosted")
+                {
+                    stored.State="JobPosted"; stored.Filename=filename; stored.AttachmentId=confirmed;
+                    await gallery!.SaveChangesAsync(ct);
+                }
+                continue;
+            }
 
             var claims = Path.Combine(storage.Root, "job-progress-claims");
             Directory.CreateDirectory(claims);
@@ -132,6 +178,11 @@ internal sealed class ConvertedEstimateMediaPilot(EstimateMediaProvider provider
             job = await provider.JobAsync(target.CompanyId, target.JobId, ct);
             if (EstimateMediaPilot.FindAttachment(job, filename) is null)
                 throw new PilotMediaException("The job upload is awaiting Housecall Pro read-back.");
+            if (stored!=null)
+            {
+                stored.State="JobPosted"; stored.Filename=filename; stored.AttachmentId=EstimateMediaPilot.FindAttachment(job,filename);
+                await gallery!.SaveChangesAsync(ct);
+            }
         }
     }
 }
