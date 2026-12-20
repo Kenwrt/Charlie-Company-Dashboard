@@ -718,7 +718,7 @@ public sealed class HousecallProDataService(
         }
         return new($"{id}:{version:O}",id,customer,name ?? "",site,
             job ? 1 : 0,number ?? "",appointment,Text(row,"original_estimate_id"),status ?? "",version.Value,
-            options,binding.ProjectsOnly ? null : primary,visits,binding.ProjectsOnly ? null : employees,Date(row,"deleted_at")!=null,phone,CustomerValue(row,"email"));
+            options,binding.ProjectsOnly ? null : primary,visits,binding.ProjectsOnly ? null : employees,Date(row,"deleted_at")!=null,phone,CustomerValue(row,"email"),Date(row,"created_at") ?? FirstOptionDate(row,"created_at"));
     }
 
     private static string? CustomerAddress(JsonElement item)

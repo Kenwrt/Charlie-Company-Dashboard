@@ -10,7 +10,7 @@ namespace CharleyCompany.Dashboard.Web.Services;
 public sealed record MissionDispatch(string EventId,string ExternalId,string CustomerId,string CustomerName,
     string Address,int Kind,string Number,DateTimeOffset? Appointment,string? OriginalEstimateId,string Status,
     DateTimeOffset SourceUpdated,string[]? OptionIds,string? AssignedEmployeeId,DateTimeOffset[]? AdditionalVisits,
-    string[]? CrewIds,bool Deleted,string? CustomerPhone,string? CustomerEmail);
+    string[]? CrewIds,bool Deleted,string? CustomerPhone,string? CustomerEmail,DateTimeOffset? CreatedAt=null);
 
 public sealed class MissionBinding
 {
@@ -108,7 +108,9 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
                 FROM jsonb_array_elements({json}::jsonb) r
                 ON CONFLICT(operation,local_id,account,kind,external_id) DO UPDATE
                 SET version=excluded.version,payload=excluded.payload
-                WHERE excluded.version>mission_dispatch.version
+                WHERE excluded.version>mission_dispatch.version OR
+                    (excluded.version=mission_dispatch.version AND mission_dispatch.payload->>'CreatedAt' IS NULL
+                     AND excluded.payload->>'CreatedAt' IS NOT NULL)
                 """,ct);
         }
         if (changed==0) return;

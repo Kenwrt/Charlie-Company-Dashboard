@@ -10,7 +10,6 @@ namespace CharleyCompany.Dashboard.Web.Endpoints;
 public static class MissionEndpoints
 {
     sealed record Reference(Guid EntryId,string ExternalTicketId,string IdempotencyKey,string Kind,int Revision,bool Withdrawn);
-    sealed record Row(long Seq,string Payload);
     public static void MapMissionEndpoints(this WebApplication app)
     {
         if (!app.Configuration.GetValue<bool>("Mission:Enabled")) return;
@@ -60,6 +59,7 @@ public static class MissionEndpoints
             }
             http.Items[typeof(MissionBinding)]=b;
             http.Items[typeof(Reference)]=body;
+            http.Items[typeof(MissionWindow)]=body;
             var result=await next(context);
             app.Logger.LogInformation("Mission service {Route} operation {Operation} request {Nonce} status {Status}",
                 (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText,operation,id,(result as IStatusCodeHttpResult)?.StatusCode ?? 200);
@@ -72,6 +72,9 @@ public static class MissionEndpoints
         });
         group.MapGet("/{operation:guid}/employees",async (HttpContext http,MissionBridge bridge,CancellationToken ct)=>
             Results.Ok(await bridge.Employees(Bound(http),ct)));
+        group.MapGet("/{operation:guid}/recent",async (HttpContext http,ApplicationDbContext db,CancellationToken ct)=>
+            Results.Ok(await MissionWindow.Keys(db,Bound(http),ct)));
+        group.MapPost("/{operation:guid}/customer-search",MissionWindow.Search);
         group.MapGet("/{operation:guid}/changes",async (HttpContext http,string? cursor,ApplicationDbContext db,CancellationToken ct)=>
         {
             var b=Bound(http);
@@ -80,11 +83,8 @@ public static class MissionEndpoints
                 return await DashboardPhotoSource.Page(db,b,photoId,ct);
             long after=0;
             if (!string.IsNullOrEmpty(cursor) && (!long.TryParse(cursor,out after) || after<0)) return Results.BadRequest();
-            var rows=await db.Database.SqlQuery<Row>($"""
-                SELECT seq AS "Seq",payload::text AS "Payload" FROM mission_dispatch
-                WHERE operation={b.Operation} AND local_id={b.LocalId} AND account={b.Account} AND seq>{after}
-                ORDER BY seq LIMIT 101
-                """).ToListAsync(ct);
+            var rows=await MissionWindow.Rows(db,b).Where(r=>r.Seq>after)
+                .OrderBy(r=>r.Seq).Take(101).ToListAsync(ct);
             return Results.Ok(new {Items=rows.Take(100).Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x.Payload)),
                 Next=rows.Count>100 ? rows[99].Seq.ToString(System.Globalization.CultureInfo.InvariantCulture) : b.ImportPhotos ? "photos:0" : null});
         });

@@ -1,0 +1,91 @@
+using System.Text.Json;
+using CharleyCompany.Dashboard.Web.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace CharleyCompany.Dashboard.Web.Services;
+
+internal static class MissionWindow
+{
+    internal sealed record Row(long Seq,string Payload,int Kind,string ExternalId,bool Deleted);
+    internal static IQueryable<Row> Rows(ApplicationDbContext db,MissionBinding b)
+    {
+        var now=DateTimeOffset.UtcNow;
+        var start=now.AddDays(-60);
+        // Older dispatch snapshots predate CreatedAt. Use the dashboard estimate date
+        // or job schedule until the next ordinary refresh supplies creation dates.
+        return db.Database.SqlQuery<Row>($"""
+            SELECT m.seq AS "Seq",m.payload::text AS "Payload",m.kind AS "Kind",m.external_id AS "ExternalId",
+                   (m.payload->>'Deleted')::boolean AS "Deleted"
+            FROM mission_dispatch m
+            WHERE m.operation={b.Operation} AND m.local_id={b.LocalId} AND m.account={b.Account}
+            AND ( (m.payload->>'Deleted')::boolean AND m.version BETWEEN {start} AND {now}
+                OR coalesce((m.payload->>'CreatedAt')::timestamptz,
+                    (SELECT e."EstimateDate" FROM "HousecallProEstimates" e WHERE m.kind=0 AND
+                        e."LocalOperationId"=m.local_id AND e."ExternalId"=m.external_id LIMIT 1),
+                    (m.payload->>'Appointment')::timestamptz,m.version) BETWEEN {start} AND {now}
+                OR (m.payload->>'Appointment')::timestamptz BETWEEN {start} AND {now}
+                OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(nullif(m.payload->'AdditionalVisits','null'::jsonb)) v(dt)
+                           WHERE dt::timestamptz BETWEEN {start} AND {now}))
+            """);
+    }
+
+    internal static async Task<object> Keys(ApplicationDbContext db,MissionBinding b,CancellationToken ct)
+    {
+        var rows=await Rows(db,b).Where(r=>!r.Deleted).ToArrayAsync(ct);
+        var parents=await db.Database.SqlQuery<string>($"""
+            SELECT payload::text AS "Value" FROM mission_dispatch WHERE operation={b.Operation}
+              AND local_id={b.LocalId} AND account={b.Account} AND kind=0 AND payload->>'Deleted'='false'
+            """).ToListAsync(ct);
+        var options=parents.Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x)!)
+            .SelectMany(e=>(e.OptionIds??[]).Append(e.ExternalId).Distinct().Select(id=>(id,e)))
+            .ToLookup(x=>(x.e.CustomerId,x.id),x=>x.e.Number);
+        return rows.Select(r=>{
+            var job=JsonSerializer.Deserialize<MissionDispatch>(r.Payload)!;
+            var names=job.Kind==1 && job.OriginalEstimateId is string original
+                ? options[(job.CustomerId,original)].Take(2).ToArray() : [];
+            return new {r.Kind,r.ExternalId,EstimateNumber=names.Length==1 ? names[0] : null};
+        }).ToArray();
+    }
+
+    sealed record Lookup(string Text,int Skip);
+    sealed record Contact(string Name,string Address,string Phone,string Email,bool Imported);
+    internal static async Task<IResult> Search(HttpContext http,ApplicationDbContext db,CancellationToken ct)
+    {
+        var b=(MissionBinding)http.Items[typeof(MissionBinding)]!;
+        Lookup? request;
+        try { request=JsonSerializer.Deserialize<Lookup>((byte[])http.Items[typeof(MissionWindow)]!,JsonSerializerOptions.Web); }
+        catch(JsonException) { return Results.BadRequest(); }
+        if (request?.Text is not {Length:>0 and <=160} || string.IsNullOrWhiteSpace(request.Text) || request.Skip<0)
+            return Results.BadRequest();
+        var terms=request.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        var history=db.Database.SqlQuery<string>($"""
+            SELECT payload::text AS "Value" FROM mission_dispatch WHERE operation={b.Operation}
+              AND local_id={b.LocalId} AND account={b.Account} AND payload->>'Deleted'='false'
+            """);
+        var saved=(await history.ToArrayAsync(ct)).Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x)!).ToArray();
+        var known=saved.Select(x=>(x.Kind,x.ExternalId)).ToHashSet();
+        var jobs=db.HousecallProJobs.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
+        var estimates=db.HousecallProEstimates.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
+        var quotes=db.QuoteCases.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
+        foreach(var term in terms)
+        {
+            var key=term.ToLowerInvariant();
+            jobs=jobs.Where(x=>((x.CustomerName??"")+" "+(x.Address??"")).ToLower().Contains(key));
+            estimates=estimates.Where(x=>((x.CustomerName??"")+" "+(x.CustomerAddress??"")).ToLower().Contains(key));
+            quotes=quotes.Where(x=>((x.CustomerName??"")+" "+(x.CustomerAddress??"")).ToLower().Contains(key));
+        }
+        var contacts=saved.Where(x=>terms.All(term=>(x.CustomerName+" "+x.Address).Contains(term,StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(x=>x.SourceUpdated)
+            .Select(x=>new Contact(x.CustomerName,x.Address,x.CustomerPhone??"",x.CustomerEmail??"",true)).ToList();
+        var jobMatches=await jobs.Select(x=>new {x.ExternalId,x.CustomerName,x.Address,x.CustomerPhone,x.CustomerEmail}).ToListAsync(ct);
+        contacts.AddRange(jobMatches.Where(x=>!known.Contains((1,x.ExternalId))).Select(x=>new Contact(x.CustomerName??"",x.Address??"",x.CustomerPhone??"",x.CustomerEmail??"",true)));
+        var estimateMatches=await estimates.Select(x=>new {x.ExternalId,x.CustomerName,x.CustomerAddress,x.CustomerPhone,x.CustomerEmail}).ToListAsync(ct);
+        contacts.AddRange(estimateMatches.Where(x=>!known.Contains((0,x.ExternalId))).Select(x=>new Contact(x.CustomerName??"",x.CustomerAddress??"",x.CustomerPhone??"",x.CustomerEmail??"",true)));
+        contacts.AddRange(await quotes.Select(x=>new Contact(x.CustomerName??"",x.CustomerAddress??"","",x.CustomerEmail??"",x.HousecallProQuoteId!=null || x.HousecallProCustomerId!=null)).ToListAsync(ct));
+        var matches=contacts.GroupBy(x=>(x.Name.Trim().ToUpperInvariant(),x.Address.Trim().ToUpperInvariant()))
+            .Select(g=>g.OrderByDescending(x=>x.Imported).ThenByDescending(x=>x.Phone.Length+x.Email.Length).First())
+            .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Address,StringComparer.OrdinalIgnoreCase)
+            .Skip(request.Skip).Take(51).ToArray();
+        return Results.Ok(new {Items=matches.Take(50),More=matches.Length>50});
+    }
+}

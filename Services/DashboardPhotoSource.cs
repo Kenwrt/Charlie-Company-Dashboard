@@ -29,7 +29,8 @@ public sealed class DashboardPhotoSource(EstimateMediaStorage storage,IConfigura
                 (!string.IsNullOrEmpty(quote.HousecallProQuoteId) || !string.IsNullOrEmpty(quote.HousecallProJobId))
             select new ExportPhoto{Id=photo.Id*2+1,Kind=string.IsNullOrEmpty(quote.HousecallProQuoteId)?1:0,
                 ExternalId=string.IsNullOrEmpty(quote.HousecallProQuoteId)?quote.HousecallProJobId!:quote.HousecallProQuoteId!,CapturedAt=photo.CapturedAt};
-        return media.Concat(tasks);
+        var recent=MissionWindow.Rows(db,b).Where(r=>!r.Deleted);
+        return media.Concat(tasks).Where(photo=>recent.Any(r=>r.Kind==photo.Kind && r.ExternalId==photo.ExternalId));
     }
 
     internal static async Task<IResult> Page(ApplicationDbContext db,MissionBinding b,int after,CancellationToken ct)
