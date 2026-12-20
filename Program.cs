@@ -158,6 +158,7 @@ try
     builder.Services.Configure<EstimateMediaPilotOptions>(builder.Configuration.GetSection("EstimateMediaPilot"));
     builder.Services.AddSingleton<EstimateMediaProvider>();
     builder.Services.AddSingleton<EstimateMediaStorage>();
+    builder.Services.AddHostedService<ProjectPhotoArchive>();
     builder.Services.AddScoped<EstimateMediaWorkspaceService>();
     builder.Services.AddSingleton<EstimateMediaPilot>();
     builder.Services.AddHostedService(sp=>sp.GetRequiredService<EstimateMediaPilot>());

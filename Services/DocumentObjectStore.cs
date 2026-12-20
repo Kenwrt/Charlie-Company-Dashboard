@@ -61,5 +61,12 @@ public sealed class DocumentObjectStore : IDisposable
         return await storage.GetObjectAsync(bucket, key, timeout.Token);
     }
 
+    internal async Task<bool> ExistsAsync(string key,CancellationToken ct)
+    {
+        var storage=client ?? throw new InvalidOperationException();
+        try { await storage.GetObjectMetadataAsync(bucket,key,ct); return true; }
+        catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return false; }
+    }
+
     public void Dispose() => client?.Dispose();
 }

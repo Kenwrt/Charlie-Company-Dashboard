@@ -49,3 +49,9 @@ CompanyCam recovery only uses CCD-owned links with matching account, location, s
 ## General estimate gallery and job routing
 
 For a publishing operation, the signed estimator-photo endpoint accepts normalized JPEG photos only. It validates operation credentials and a fresh nonce before reading the image, then checks the body digest and source link. The estimate gallery keeps Mission and CompanyCam photos together. Mission photos are excluded from the dashboard-to-Mission backfill. Post-conversion routing checks the source job identity, customer, time and active status. An ambiguous upload must be reconciled against the deterministic filename before any further attempt. Receipt and document scans are excluded. Native CompanyCam synchronization is independent.
+
+## Historical projects and photo retention
+
+Signed customer and project lookups use the operation, account and Housecall Pro customer ID. Historical project photo lists are requested individually. Routine dispatch retains the 60-day window.
+
+The production Mission integration copies existing and new gallery and task photos to private project-photos/v1 keys in the configured dashboard R2 bucket. Original formats are preserved. The worker retries failed copies each minute and rechecks stored objects daily. Gallery and Mission photo reads can recover from R2 when the working file is unavailable. Removed records are excluded from reads and new copies. Existing archived bytes are retained pending explicit retention or purge instructions. Never make these objects public.

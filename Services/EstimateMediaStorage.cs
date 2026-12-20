@@ -2,7 +2,7 @@ using CharleyCompany.Dashboard.Web.Data;
 
 namespace CharleyCompany.Dashboard.Web.Services;
 
-public sealed class EstimateMediaStorage(IConfiguration configuration)
+public sealed class EstimateMediaStorage(IConfiguration configuration, DocumentObjectStore? archive=null)
 {
     private static readonly (string Extension, string ContentType)[] PhotoFormats =
         [("jpg", "image/jpeg"), ("png", "image/png"), ("webp", "image/webp")];
@@ -29,8 +29,26 @@ public sealed class EstimateMediaStorage(IConfiguration configuration)
         return null;
     }
 
-    internal async Task<MediaBytes?> ReadAsync(EstimateMediaItem item, CancellationToken ct) =>
-        Find(item) is { } file ? new(await File.ReadAllBytesAsync(file.Path, ct), file.ContentType, file.Extension) : null;
+    internal static string ArchiveKey(EstimateMediaItem item) =>
+        $"project-photos/v1/gallery/{item.LinkId}/{item.Id}";
+
+    internal async Task<MediaBytes?> ReadAsync(EstimateMediaItem item, CancellationToken ct)
+    {
+        if (Find(item) is { } file)
+            return new(await File.ReadAllBytesAsync(file.Path,ct),file.ContentType,file.Extension);
+        if (item.Kind!="photo" || item.RemovedAt!=null || archive?.IsConfigured!=true) return null;
+        try
+        {
+            using var response=await archive.GetAsync(ArchiveKey(item),ct);
+            var format=PhotoFormats.FirstOrDefault(x=>x.ContentType==response.Headers.ContentType);
+            if (format.Extension==null || response.ContentLength is <=0 or >67108864) return null;
+            using var buffer=new MemoryStream();
+            await response.ResponseStream.CopyToAsync(buffer,ct);
+            if (buffer.Length!=response.ContentLength) throw new InvalidDataException();
+            return new(buffer.ToArray(),format.ContentType,format.Extension);
+        }
+        catch (Amazon.S3.AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return null; }
+    }
 
     internal async Task SaveAsync(EstimateMediaItem item, MediaBytes media, CancellationToken ct)
     {
