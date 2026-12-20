@@ -63,7 +63,21 @@ internal static class MissionWindow
               AND local_id={b.LocalId} AND account={b.Account} AND payload->>'Deleted'='false'
             """);
         var saved=(await history.ToArrayAsync(ct)).Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x)!).ToArray();
-        var known=saved.Select(x=>(x.Kind,x.ExternalId)).ToHashSet();
+        var known=saved.ToDictionary(x=>(x.Kind,x.ExternalId));
+        // Match historical spellings too, but return the same contact for the
+        // dashboard cache, estimate workspace and dispatch of a single project.
+        Contact Resolve(int kind,string? id,string? name,string? address,string? phone,string? email,bool imported)
+        {
+            if (id!=null && known.TryGetValue((kind,id),out var source))
+            {
+                if (!string.IsNullOrWhiteSpace(source.CustomerName)) name=source.CustomerName;
+                if (!string.IsNullOrWhiteSpace(source.Address)) address=source.Address;
+                phone=source.CustomerPhone??phone;
+                email=source.CustomerEmail??email;
+                imported=true;
+            }
+            return new Contact(name??"",address??"",phone??"",email??"",imported);
+        }
         var jobs=db.HousecallProJobs.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
         var estimates=db.HousecallProEstimates.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
         var quotes=db.QuoteCases.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
@@ -78,10 +92,13 @@ internal static class MissionWindow
             .OrderByDescending(x=>x.SourceUpdated)
             .Select(x=>new Contact(x.CustomerName,x.Address,x.CustomerPhone??"",x.CustomerEmail??"",true)).ToList();
         var jobMatches=await jobs.Select(x=>new {x.ExternalId,x.CustomerName,x.Address,x.CustomerPhone,x.CustomerEmail}).ToListAsync(ct);
-        contacts.AddRange(jobMatches.Where(x=>!known.Contains((1,x.ExternalId))).Select(x=>new Contact(x.CustomerName??"",x.Address??"",x.CustomerPhone??"",x.CustomerEmail??"",true)));
+        contacts.AddRange(jobMatches.Select(x=>Resolve(1,x.ExternalId,x.CustomerName,x.Address,x.CustomerPhone,x.CustomerEmail,true)));
         var estimateMatches=await estimates.Select(x=>new {x.ExternalId,x.CustomerName,x.CustomerAddress,x.CustomerPhone,x.CustomerEmail}).ToListAsync(ct);
-        contacts.AddRange(estimateMatches.Where(x=>!known.Contains((0,x.ExternalId))).Select(x=>new Contact(x.CustomerName??"",x.CustomerAddress??"",x.CustomerPhone??"",x.CustomerEmail??"",true)));
-        contacts.AddRange(await quotes.Select(x=>new Contact(x.CustomerName??"",x.CustomerAddress??"","",x.CustomerEmail??"",x.HousecallProQuoteId!=null || x.HousecallProCustomerId!=null)).ToListAsync(ct));
+        contacts.AddRange(estimateMatches.Select(x=>Resolve(0,x.ExternalId,x.CustomerName,x.CustomerAddress,x.CustomerPhone,x.CustomerEmail,true)));
+        var quoteMatches=await quotes.Select(x=>new {x.HousecallProQuoteId,x.HousecallProJobId,x.CustomerName,x.CustomerAddress,x.CustomerEmail,x.HousecallProCustomerId}).ToListAsync(ct);
+        contacts.AddRange(quoteMatches.Select(x=>Resolve(x.HousecallProQuoteId!=null ? 0 : 1,
+            x.HousecallProQuoteId??x.HousecallProJobId,x.CustomerName,x.CustomerAddress,null,x.CustomerEmail,
+            x.HousecallProQuoteId!=null || x.HousecallProJobId!=null || x.HousecallProCustomerId!=null)));
         var matches=contacts.GroupBy(x=>(x.Name.Trim().ToUpperInvariant(),x.Address.Trim().ToUpperInvariant()))
             .Select(g=>g.OrderByDescending(x=>x.Imported).ThenByDescending(x=>x.Phone.Length+x.Email.Length).First())
             .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Address,StringComparer.OrdinalIgnoreCase)
