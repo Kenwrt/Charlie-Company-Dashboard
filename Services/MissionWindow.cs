@@ -48,7 +48,23 @@ internal static class MissionWindow
     }
 
     sealed record Lookup(string Text,int Skip);
-    sealed record Contact(string Name,string Address,string Phone,string Email,bool Imported);
+    sealed record Contact(string Name,string Address,string Phone,string Email,bool Imported,string? CustomerKey);
+
+    internal static async Task<IResult> Projects(HttpContext http,ApplicationDbContext db,CancellationToken ct)
+    {
+        var b=(MissionBinding)http.Items[typeof(MissionBinding)]!;
+        string? key;
+        try { key=JsonSerializer.Deserialize<string>((byte[])http.Items[typeof(MissionWindow)]!); }
+        catch(JsonException) { return Results.BadRequest(); }
+        if (string.IsNullOrWhiteSpace(key) || key.Length>500) return Results.BadRequest();
+        var history=await db.Database.SqlQuery<string>($"""
+            SELECT payload::text AS "Value" FROM mission_dispatch
+            WHERE operation={b.Operation} AND local_id={b.LocalId} AND account={b.Account}
+            AND payload->>'CustomerId'={key} AND payload->>'Deleted'='false'
+            ORDER BY version DESC,kind,external_id
+            """).ToArrayAsync(ct);
+        return Results.Ok(history.Select(x=>JsonSerializer.Deserialize<MissionDispatch>(x)!).ToArray());
+    }
     internal static async Task<IResult> Search(HttpContext http,ApplicationDbContext db,CancellationToken ct)
     {
         var b=(MissionBinding)http.Items[typeof(MissionBinding)]!;
@@ -68,6 +84,7 @@ internal static class MissionWindow
         // dashboard cache, estimate workspace and dispatch of a single project.
         Contact Resolve(int kind,string? id,string? name,string? address,string? phone,string? email,bool imported)
         {
+            string? customerKey=null;
             if (id!=null && known.TryGetValue((kind,id),out var source))
             {
                 if (!string.IsNullOrWhiteSpace(source.CustomerName)) name=source.CustomerName;
@@ -75,8 +92,9 @@ internal static class MissionWindow
                 phone=source.CustomerPhone??phone;
                 email=source.CustomerEmail??email;
                 imported=true;
+                customerKey=source.CustomerId;
             }
-            return new Contact(name??"",address??"",phone??"",email??"",imported);
+            return new Contact(name??"",address??"",phone??"",email??"",imported,customerKey);
         }
         var jobs=db.HousecallProJobs.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
         var estimates=db.HousecallProEstimates.AsNoTracking().Where(x=>x.LocalOperationId==b.LocalId);
@@ -90,7 +108,7 @@ internal static class MissionWindow
         }
         var contacts=saved.Where(x=>terms.All(term=>(x.CustomerName+" "+x.Address).Contains(term,StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(x=>x.SourceUpdated)
-            .Select(x=>new Contact(x.CustomerName,x.Address,x.CustomerPhone??"",x.CustomerEmail??"",true)).ToList();
+            .Select(x=>new Contact(x.CustomerName,x.Address,x.CustomerPhone??"",x.CustomerEmail??"",true,x.CustomerId)).ToList();
         var jobMatches=await jobs.Select(x=>new {x.ExternalId,x.CustomerName,x.Address,x.CustomerPhone,x.CustomerEmail}).ToListAsync(ct);
         contacts.AddRange(jobMatches.Select(x=>Resolve(1,x.ExternalId,x.CustomerName,x.Address,x.CustomerPhone,x.CustomerEmail,true)));
         var estimateMatches=await estimates.Select(x=>new {x.ExternalId,x.CustomerName,x.CustomerAddress,x.CustomerPhone,x.CustomerEmail}).ToListAsync(ct);
@@ -99,9 +117,10 @@ internal static class MissionWindow
         contacts.AddRange(quoteMatches.Select(x=>Resolve(x.HousecallProQuoteId!=null ? 0 : 1,
             x.HousecallProQuoteId??x.HousecallProJobId,x.CustomerName,x.CustomerAddress,null,x.CustomerEmail,
             x.HousecallProQuoteId!=null || x.HousecallProJobId!=null || x.HousecallProCustomerId!=null)));
-        var matches=contacts.GroupBy(x=>(x.Name.Trim().ToUpperInvariant(),x.Address.Trim().ToUpperInvariant()))
+        var matches=contacts.GroupBy(x=>(x.CustomerKey,x.Name.Trim().ToUpperInvariant(),x.Address.Trim().ToUpperInvariant()))
             .Select(g=>g.OrderByDescending(x=>x.Imported).ThenByDescending(x=>x.Phone.Length+x.Email.Length).First())
             .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Address,StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x=>x.CustomerKey,StringComparer.Ordinal)
             .Skip(request.Skip).Take(51).ToArray();
         return Results.Ok(new {Items=matches.Take(50),More=matches.Length>50});
     }

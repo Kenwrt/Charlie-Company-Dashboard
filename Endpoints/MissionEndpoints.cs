@@ -74,6 +74,7 @@ public static class MissionEndpoints
             Results.Ok(await bridge.Employees(Bound(http),ct)));
         group.MapGet("/{operation:guid}/recent",async (HttpContext http,ApplicationDbContext db,CancellationToken ct)=>
             Results.Ok(await MissionWindow.Keys(db,Bound(http),ct)));
+        group.MapPost("/{operation:guid}/customer-projects",MissionWindow.Projects);
         group.MapPost("/{operation:guid}/customer-search",MissionWindow.Search);
         group.MapGet("/{operation:guid}/changes",async (HttpContext http,string? cursor,ApplicationDbContext db,CancellationToken ct)=>
         {
