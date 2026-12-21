@@ -30,6 +30,9 @@ public sealed class MissionBinding
     public Dictionary<string,string> Viewers {get;set;}=[];
 }
 
+internal sealed class TrenchSignalException(System.Net.HttpStatusCode status)
+    : HttpRequestException("Trench did not accept the notification.", null, status);
+
 public sealed class MissionBridge(IConfiguration config,IDbContextFactory<ApplicationDbContext> factory,
     IHttpClientFactory clients,ILogger<MissionBridge> log)
 {
@@ -88,6 +91,7 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
             uri.AbsolutePath!="/" || uri.UserInfo!="" || uri.Query!="" || uri.Fragment!="") throw new InvalidOperationException();
         var client=clients.CreateClient("MissionViewer");
         client.BaseAddress=uri;
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("CharlieCompanyDashboard/1.0 (Trench integration)");
         return client;
     }
 
@@ -127,14 +131,23 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
             return;
         }
         var id=Guid.NewGuid();
-        var stamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        using var request=new HttpRequestMessage(HttpMethod.Post,$"api/v1/mission/operations/{b.Operation:D}/{action}/{id:D}");
-        request.Headers.Add("X-Mission-Time",stamp);
-        request.Headers.Add("X-Mission-Signature",Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.WebhookSecret),
-            Encoding.UTF8.GetBytes($"{action}.{b.Operation:D}.{id:D}.{stamp}"))));
         using var client=Client();
-        using var response=await client.SendAsync(request,ct);
-        response.EnsureSuccessStatusCode();
+        // Reuse the event ID so a busy operation can accept the same request exactly once.
+        for (var attempt=0; ; attempt++)
+        {
+            var stamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using var request=new HttpRequestMessage(HttpMethod.Post,$"api/v1/mission/operations/{b.Operation:D}/{action}/{id:D}");
+            request.Headers.Add("X-Mission-Time",stamp);
+            request.Headers.Add("X-Mission-Signature",Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.WebhookSecret),
+                Encoding.UTF8.GetBytes($"{action}.{b.Operation:D}.{id:D}.{stamp}"))));
+            using var response=await client.SendAsync(request,ct);
+            if (response.StatusCode==System.Net.HttpStatusCode.Accepted) return;
+            if (response.StatusCode!=System.Net.HttpStatusCode.TooManyRequests || attempt>=3)
+                throw new TrenchSignalException(response.StatusCode);
+            var delay=response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 << attempt);
+            if (delay>TimeSpan.FromSeconds(30)) throw new TrenchSignalException(response.StatusCode);
+            await Task.Delay(delay,ct);
+        }
     }
 
     public async Task<string[]> Employees(MissionBinding b,CancellationToken ct)

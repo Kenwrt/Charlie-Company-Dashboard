@@ -87,6 +87,13 @@ public sealed class RecoveryWorker(IServiceScopeFactory scopes,IConfiguration co
                         }
                         else status=await pilot.RecoverAsync(b,services,ct);
                     }
+                    catch (HttpRequestException e) when (task.Destination=="Mission" && !ct.IsCancellationRequested)
+                    {
+                        var stage=e is TrenchSignalException ? "Trench notification" : "Housecall Pro import";
+                        var failure=e.StatusCode is { } code ? $"HTTP {(int)code}" : "connection error";
+                        log.LogWarning("Recovery {Id} failed during {Stage} ({Failure})",task.Id,stage,failure);
+                        status=$"{stage} failed ({failure}). Check the operation connection and retry.";
+                    }
                     catch (Exception e) when (!ct.IsCancellationRequested)
                     {
                         log.LogWarning("Recovery {Id} requires attention ({Reason})",task.Id,e.GetType().Name);
