@@ -16,7 +16,11 @@
             @(loading ? "Refreshing…" : "Refresh sync status")
         </button>
     </div>
-    <p class="small text-muted mt-2">Current synced totals for projects in the 60-day window. Last success shows when the full import completed in UTC. A dash means unavailable.</p>
+    <p class="small text-muted mt-2">Totals cover the last 60 days. Separate customer records at different addresses count separately.
+        Last success is the most recent completed import. A dash means unavailable.
+        <br />Refreshes every 30 seconds.
+        @if (checkedAt is { } at) { <span>Last checked @at.ToString("HH:mm:ss") UTC.</span> }</p>
+    @if (statusError!=null) { <p role="alert" class="text-danger">@statusError</p> }
     <div class="table-responsive">
         <table class="table table-sm align-middle" aria-label="Trench sync by operation">
             <thead><tr>
@@ -39,7 +43,7 @@
                             @foreach (var error in row.Errors) { <div class="text-danger">@error</div> }
                         </td>
                     }
-                    else { <td colspan="7">Loading…</td> }
+                    else { <td colspan="7">@(statusError==null ? "Loading\u2026" : "Unavailable")</td> }
                 </tr>
             }
             </tbody>
@@ -66,14 +70,34 @@
 @code {
     readonly CancellationTokenSource stop=new();
     Dictionary<int,TrenchSyncStatus> statuses=[];
+    string? statusError;
     bool loading;
+    DateTimeOffset? checkedAt;
     static string Count(int? value)=>value?.ToString("N0") ?? "—";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
         await LoadStatus();
-        if (!stop.IsCancellationRequested) StateHasChanged();
+        if (stop.IsCancellationRequested) return;
+        StateHasChanged();
+        _ = PollStatus(stop.Token);
+    }
+
+    async Task PollStatus(CancellationToken token)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (busy || loading) continue;
+                await LoadStatus();
+                if (!token.IsCancellationRequested) StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) when (!token.IsCancellationRequested) { await DispatchExceptionAsync(ex); }
     }
 
     async Task LoadStatus()
@@ -86,8 +110,27 @@
             var rows=await Task.WhenAll(operations.Select(async op=>
                 (op.Id,Status:await Queue.SyncStatus(op.Id,token))));
             statuses=rows.ToDictionary(x=>x.Id,x=>x.Status);
+            checkedAt=DateTimeOffset.UtcNow;
+            statusError=null;
+            var selected=operation;
+            if (selected!=0 && !busy)
+            {
+                var history=await Queue.Recent(selected);
+                if (operation==selected && !busy) requests=history;
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException)
+        {
+            statuses.Clear();
+            requests.Clear();
+            checkedAt=null;
+            statusError="Administrator access is required. Please sign in again.";
+        }
+        catch (Exception)
+        {
+            statusError="Could not refresh all sync details. Displayed information may be out of date.";
+        }
         finally { loading=false; }
     }
 
@@ -122,6 +165,7 @@
             var added=await Queue.Queue(operation,target);
             await Refresh();
             message=added ? "Recovery queued." : "Recovery is already queued or running.";
+            if (target=="Mission") await LoadStatus();
         }
         catch { message="Could not queue recovery. Check access and connection settings."; }
         finally { busy=false; }
