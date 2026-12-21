@@ -5,6 +5,9 @@ using System.Security.Claims;
 
 namespace CharleyCompany.Dashboard.Web.Services;
 
+public sealed record TrenchSyncStatus(Guid Operation,string State,DateTimeOffset? LastSuccess,
+    int? Customers,int? Estimates,int? Jobs,int? Photos,string[] Errors);
+
 public sealed class RecoveryQueue(AuthenticationStateProvider auth,IDbContextFactory<ApplicationDbContext> factory,MissionBridge bridge)
 {
     async Task<string> Admin()
@@ -24,6 +27,51 @@ public sealed class RecoveryQueue(AuthenticationStateProvider auth,IDbContextFac
             VALUES ({operation},{destination},{actor}) ON CONFLICT DO NOTHING
             """)==1;
     }
+    public async Task<TrenchSyncStatus> SyncStatus(int localId,CancellationToken ct)
+    {
+        await Admin();
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var token=timeout.Token;
+        TrenchSyncStatus status;
+        try
+        {
+            if (bridge.Binding(localId) is not { } binding || binding.WebhookSecret.Length<32 ||
+                await bridge.Active(binding.Operation,token)==null)
+                return new(Guid.Empty,"Not configured",null,null,null,null,null,[]);
+
+            status=await bridge.StatusAsync(binding,token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var error=ex switch
+            {
+                HttpRequestException { StatusCode: { } code } => $"Status request failed (HTTP {(int)code}).",
+                OperationCanceledException => "Trench status request timed out.",
+                _ => "Unable to read Trench status. Check the operation connection."
+            };
+            status=new(Guid.Empty,"Unavailable",null,null,null,null,null,[error]);
+        }
+        try
+        {
+            await using var db=await factory.CreateDbContextAsync(ct);
+            var latest=await db.Database.SqlQuery<Request>($"""
+                SELECT id AS "Id",local_id AS "LocalId",destination AS "Destination",result AS "Result",requested AS "Requested"
+                FROM integration_recovery WHERE local_id={localId} AND destination='Mission' ORDER BY id DESC LIMIT 1
+                """).FirstOrDefaultAsync(ct);
+            if (latest?.Result is "Queued" or "Running")
+                status=status with { State=$"{status.State} (re-sync {latest.Result.ToLowerInvariant()})" };
+            else if (latest!=null && (latest.Result.Contains("failed",StringComparison.OrdinalIgnoreCase) ||
+                latest.Result.StartsWith("Recovery interrupted",StringComparison.Ordinal)))
+                status=status with { Errors=[..status.Errors,$"Last re-sync request ({latest.Requested:u}) {latest.Result}"] };
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            status=status with { Errors=[..status.Errors,"Re-sync history unavailable."] };
+        }
+        return status;
+    }
+
     public sealed record Request(long Id,int LocalId,string Destination,string Result,DateTimeOffset Requested);
     public async Task<List<Request>> Recent(int operation)
     {
@@ -83,7 +131,7 @@ public sealed class RecoveryWorker(IServiceScopeFactory scopes,IConfiguration co
                         if (task.Destination=="Mission")
                         {
                             await records.RecoverMissionAsync(b,bridge,ct);
-                            status="Trench accepted the re-sync. Check Trench administration for import status.";
+                            status="Trench accepted the re-sync. See Trench sync status for completion.";
                         }
                         else status=await pilot.RecoverAsync(b,services,ct);
                     }

@@ -6,27 +6,97 @@
 @inject MissionBridge Bridge
 @inject IDbContextFactory<ApplicationDbContext> Factory
 
+@implements IDisposable
+
 <AuthorizeView Roles="@ApplicationRoles.Administrator">
 <section class="card card-body mb-3">
+    <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+        <h2 class="h5 mb-0">Trench sync status</h2>
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@loading" @onclick="LoadStatus">
+            @(loading ? "Refreshing…" : "Refresh sync status")
+        </button>
+    </div>
+    <p class="small text-muted mt-2">Current synced totals for projects in the 60-day window. Last success shows when the full import completed in UTC. A dash means unavailable.</p>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle" aria-label="Trench sync by operation">
+            <thead><tr>
+                <th>Operation</th><th>State</th><th>Last successful sync (UTC)</th>
+                <th>Customers</th><th>Estimates</th><th>Jobs</th><th>Photos</th><th>Errors</th>
+            </tr></thead>
+            <tbody>
+            @foreach (var op in operations)
+            {
+                <tr>
+                    <th scope="row">@op.Name</th>
+                    @if (statuses.TryGetValue(op.Id,out var row))
+                    {
+                        <td>@row.State</td>
+                        <td class="text-nowrap">@(row.LastSuccess?.UtcDateTime.ToString("MMM d, yyyy HH:mm:ss") ?? "—")</td>
+                        <td>@Count(row.Customers)</td><td>@Count(row.Estimates)</td>
+                        <td>@Count(row.Jobs)</td><td>@Count(row.Photos)</td>
+                        <td>
+                            @if (row.Errors.Length==0) { @(row.Operation==Guid.Empty ? "—" : "None") }
+                            @foreach (var error in row.Errors) { <div class="text-danger">@error</div> }
+                        </td>
+                    }
+                    else { <td colspan="7">Loading…</td> }
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
     <h2 class="h5">Integration recovery</h2>
     <label class="form-label">Operation
         <select class="form-select" @bind="operation" @bind:after="Refresh" disabled="@busy">
             <option value="0">Choose an operation</option>
-            @foreach (var op in operations) { <option value="@op.Id">@op.EffectiveDisplayName</option> }
+            @foreach (var op in operations) { <option value="@op.Id">@op.Name</option> }
         </select>
     </label>
-    <p>Recover customers, estimates and linked photos for the selected operation. CompanyCam recovery applies only to dashboard-managed projects. Native sync is unchanged.</p>
+    <p>Recover customers, estimates, jobs and linked photos for the selected operation. CompanyCam recovery applies only to dashboard-managed projects. Native sync is unchanged.</p>
     @if (operation!=0 && !Ready) { <p role="status">No Housecall Pro location mapped to this operation.</p> }
     <div class="d-flex gap-2 flex-wrap">
         <button class="btn btn-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("Mission")'>Re-sync Trench</button>
         <button class="btn btn-outline-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("CompanyCam")'>Re-sync CompanyCam</button>
-        <button class="btn btn-link" disabled="@(busy || operation==0)" @onclick="Refresh">Refresh status</button>
+        <button class="btn btn-link" disabled="@(busy || operation==0)" @onclick="Refresh">Refresh request history</button>
     </div>
     <p role="status">@message</p>
     @foreach (var r in requests) { <small>@r.Requested.ToString("u") · @(r.Destination=="Mission" ? "Trench" : r.Destination) · @r.Result</small> }
 </section>
 </AuthorizeView>
 @code {
+    readonly CancellationTokenSource stop=new();
+    Dictionary<int,TrenchSyncStatus> statuses=[];
+    bool loading;
+    static string Count(int? value)=>value?.ToString("N0") ?? "—";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await LoadStatus();
+        if (!stop.IsCancellationRequested) StateHasChanged();
+    }
+
+    async Task LoadStatus()
+    {
+        if (loading || stop.IsCancellationRequested) return;
+        loading=true;
+        var token=stop.Token;
+        try
+        {
+            var rows=await Task.WhenAll(operations.Select(async op=>
+                (op.Id,Status:await Queue.SyncStatus(op.Id,token))));
+            statuses=rows.ToDictionary(x=>x.Id,x=>x.Status);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { loading=false; }
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        stop.Dispose();
+    }
+
     List<LocalOperation> operations=[];
     List<RecoveryQueue.Request> requests=[];
     int operation;

@@ -122,6 +122,28 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
         if (notify) await SignalAsync(b,"refresh",ct);
     }
 
+    static HttpRequestMessage SignedRequest(MissionBinding b,string action,Guid id,HttpMethod method)
+    {
+        var stamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var request=new HttpRequestMessage(method,$"api/v1/mission/operations/{b.Operation:D}/{action}/{id:D}");
+        request.Headers.Add("X-Mission-Time",stamp);
+        request.Headers.Add("X-Mission-Signature",Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.WebhookSecret),
+            Encoding.UTF8.GetBytes($"{action}.{b.Operation:D}.{id:D}.{stamp}"))));
+        return request;
+    }
+
+    internal async Task<TrenchSyncStatus> StatusAsync(MissionBinding b,CancellationToken ct)
+    {
+        using var client=Client();
+        using var request=SignedRequest(b,"status",Guid.NewGuid(),HttpMethod.Get);
+        using var response=await client.SendAsync(request,ct);
+        response.EnsureSuccessStatusCode();
+        var status=await response.Content.ReadFromJsonAsync<TrenchSyncStatus>(ct);
+        if (status==null || status.Operation!=b.Operation || status.Errors==null || string.IsNullOrWhiteSpace(status.State))
+            throw new InvalidDataException();
+        return status;
+    }
+
     public async Task SignalAsync(MissionBinding b,string action,CancellationToken ct)
     {
         if (action is not ("resync" or "refresh")) throw new InvalidOperationException();
@@ -135,11 +157,7 @@ public sealed class MissionBridge(IConfiguration config,IDbContextFactory<Applic
         // Reuse the event ID so a busy operation can accept the same request exactly once.
         for (var attempt=0; ; attempt++)
         {
-            var stamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-            using var request=new HttpRequestMessage(HttpMethod.Post,$"api/v1/mission/operations/{b.Operation:D}/{action}/{id:D}");
-            request.Headers.Add("X-Mission-Time",stamp);
-            request.Headers.Add("X-Mission-Signature",Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.WebhookSecret),
-                Encoding.UTF8.GetBytes($"{action}.{b.Operation:D}.{id:D}.{stamp}"))));
+            using var request=SignedRequest(b,action,id,HttpMethod.Post);
             using var response=await client.SendAsync(request,ct);
             if (response.StatusCode==System.Net.HttpStatusCode.Accepted) return;
             if (response.StatusCode!=System.Net.HttpStatusCode.TooManyRequests || attempt>=3)
