@@ -105,9 +105,56 @@ public sealed class HousecallProDataService(
             revenueJobs.Count, revenueJobs.Sum(item => item.Amount), snapshot.UpdatedThrough);
     }
 
+    private async Task<HcpConnection?> ResolveRecordReadAsync(string slug,CancellationToken cancellationToken)
+    {
+        var key=settings.GetApiKey(slug);
+        if (key==null) return null;
+        await using var scope=scopeFactory.CreateAsyncScope();
+        var db=scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var operation=await db.LocalOperations.AsNoTracking().SingleOrDefaultAsync(x=>x.IsActive && x.Slug==slug,cancellationToken);
+        if (operation==null) return null;
+        var binding=scope.ServiceProvider.GetService<MissionBridge>()?.Binding(operation.Id);
+        return await ResolveRecordReadAsync(operation,key,db,binding,cancellationToken);
+    }
+
+    private async Task<HcpConnection> ResolveRecordReadAsync(LocalOperation operation,string apiKey,
+        ApplicationDbContext dbContext,MissionBinding? binding,CancellationToken cancellationToken)
+    {
+        HcpConnection connection;
+        if (settings.Ccvg.UsesOperation(operation.Slug))
+        {
+            connection=await connections.ResolveAsync(operation.Slug,cancellationToken)
+                ?? throw new InvalidOperationException("CCVG connection is disabled or missing its credential.");
+            if (binding!=null && connection.CompanyId!=binding.Account)
+                throw new InvalidDataException("Operation and Trench mappings disagree.");
+        }
+        else if (binding!=null && settings.Ccvg.Enabled && !string.IsNullOrWhiteSpace(settings.Ccvg.ApiKey))
+        {
+            // The Trench feed and dashboard cache must read the same company. For legacy
+            // operations without a location ID require a previously linked estimate.
+            var current=await dbContext.LocalOperations.AsNoTracking().SingleAsync(x=>
+                x.Id==operation.Id && x.Slug==operation.Slug && x.IsActive,cancellationToken);
+            var mapped=current.HousecallProLocationId;
+            if (string.IsNullOrWhiteSpace(mapped))
+            {
+                var known=await dbContext.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS (SELECT 1 FROM mission_dispatch m
+                      JOIN "HousecallProEstimates" e ON e."LocalOperationId"=m.local_id AND e."ExternalId"=m.external_id
+                      WHERE m.local_id={binding.LocalId} AND m.operation={binding.Operation}
+                        AND m.account={binding.Account} AND m.kind=0) AS "Value"
+                    """).SingleAsync(cancellationToken);
+                if (!known) throw new InvalidOperationException("Confirm the operation mapping before synchronizing.");
+            }
+            else if (mapped!=binding.Account) throw new InvalidDataException("Operation and Trench mappings disagree.");
+            connection=new HcpConnection(settings.Ccvg.ApiKey,binding.Account);
+        }
+        else connection=new HcpConnection(apiKey,null);
+        return connection;
+    }
+
     public async Task RefreshCloseRateAsync(LocalOperation operation, CancellationToken cancellationToken)
     {
-        var apiKey = await connections.ResolveAsync(operation.Slug, cancellationToken);
+        var apiKey = await ResolveRecordReadAsync(operation.Slug, cancellationToken);
         if (apiKey is null) return;
         var gate = closeRateCache.Gate(operation.Slug);
         await gate.WaitAsync(cancellationToken);
@@ -189,35 +236,7 @@ public sealed class HousecallProDataService(
         var dbContext = dataScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var bridge=dataScope.ServiceProvider.GetService<MissionBridge>();
         var binding=bridge?.Binding(operation.Id);
-        HcpConnection connection;
-        if (settings.Ccvg.UsesOperation(operation.Slug))
-        {
-            connection=await connections.ResolveAsync(operation.Slug,cancellationToken)
-                ?? throw new InvalidOperationException("CCVG connection is disabled or missing its credential.");
-            if (binding!=null && connection.CompanyId!=binding.Account)
-                throw new InvalidDataException("Operation and Trench mappings disagree.");
-        }
-        else if (binding!=null && settings.Ccvg.Enabled && !string.IsNullOrWhiteSpace(settings.Ccvg.ApiKey))
-        {
-            // The Trench feed and dashboard cache must read the same company. For legacy
-            // operations without a location ID require a previously linked estimate.
-            var current=await dbContext.LocalOperations.AsNoTracking().SingleAsync(x=>
-                x.Id==operation.Id && x.Slug==operation.Slug && x.IsActive,cancellationToken);
-            var mapped=current.HousecallProLocationId;
-            if (string.IsNullOrWhiteSpace(mapped))
-            {
-                var known=await dbContext.Database.SqlQuery<bool>($"""
-                    SELECT EXISTS (SELECT 1 FROM mission_dispatch m
-                      JOIN "HousecallProEstimates" e ON e."LocalOperationId"=m.local_id AND e."ExternalId"=m.external_id
-                      WHERE m.local_id={binding.LocalId} AND m.operation={binding.Operation}
-                        AND m.account={binding.Account} AND m.kind=0) AS "Value"
-                    """).SingleAsync(cancellationToken);
-                if (!known) throw new InvalidOperationException("Confirm the operation mapping before synchronizing.");
-            }
-            else if (mapped!=binding.Account) throw new InvalidDataException("Operation and Trench mappings disagree.");
-            connection=new HcpConnection(settings.Ccvg.ApiKey,binding.Account);
-        }
-        else connection=new HcpConnection(apiKey,null);
+        var connection=await ResolveRecordReadAsync(operation,apiKey,dbContext,binding,cancellationToken);
         // The Jobs page is the operational system of record, so its synchronized cache must
         // include older unscheduled work as well as the most recent scheduled jobs.
         var jobs = await GetPagesAsync(
@@ -328,7 +347,7 @@ public sealed class HousecallProDataService(
         return await cache.GetOrCreateAsync(key, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5);
-            var apiKey = await connections.ResolveAsync(operationSlug, cancellationToken);
+            var apiKey = await ResolveRecordReadAsync(operationSlug, cancellationToken);
             if (apiKey is null) return null;
             var baseEndpoint = kind.Equals("job", StringComparison.OrdinalIgnoreCase) ? settings.JobsEndpoint : settings.EstimatesEndpoint;
             using var document = await GetDocumentAsync($"{baseEndpoint.TrimEnd('/')}/{Uri.EscapeDataString(externalId)}", apiKey, cancellationToken);
