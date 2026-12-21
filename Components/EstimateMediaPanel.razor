@@ -43,7 +43,7 @@
                     {
                         <video class="w-100 rounded" controls preload="none" src="@url"></video>
                     }
-                    <p class="small mt-2">@(item.Kind == "design" ? "CentCom design preview" : $"{(item.Mission ? "Mission Tracker" : "CompanyCam")} · {item.CapturedAt:yyyy-MM-dd HH:mm} UTC")</p>
+                    <p class="small mt-2">@(item.Kind == "design" ? "CentCom design preview" : $"{(item.Mission ? "Trench" : "CompanyCam")} · {item.CapturedAt:yyyy-MM-dd HH:mm} UTC")</p>
                     @if (TaskId.HasValue)
                     {
                         <label><input type="checkbox" disabled="@(busy || selection.Count >= 2 && !selection.Contains(item.Id))"

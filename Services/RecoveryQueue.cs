@@ -83,7 +83,7 @@ public sealed class RecoveryWorker(IServiceScopeFactory scopes,IConfiguration co
                         if (task.Destination=="Mission")
                         {
                             await records.RecoverMissionAsync(b,bridge,ct);
-                            status="Mission accepted the re-sync. Check Mission administration for import status.";
+                            status="Trench accepted the re-sync. Check Trench administration for import status.";
                         }
                         else status=await pilot.RecoverAsync(b,services,ct);
                     }

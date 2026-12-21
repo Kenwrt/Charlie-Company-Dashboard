@@ -12,10 +12,10 @@
 @if (enabled)
 {
     <section class="activity-panel mb-4">
-        <h2>Mission Tracker</h2>
+        <h2>Trench</h2>
         @if (grant==null)
         {
-            <p>In Mission Tracker, open this operation and select Connect Dashboard viewer. Enter the one-time code here.</p>
+            <p>In Trench, open this operation and select Connect Dashboard viewer. Enter the one-time code here.</p>
             <label>Pairing code <input type="password" autocomplete="one-time-code" maxlength="20" @bind="code" /></label>
             <button class="btn btn-primary" disabled="@busy" @onclick="()=>Run(Pair)">Connect</button>
         }

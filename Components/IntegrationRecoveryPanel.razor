@@ -18,12 +18,12 @@
     <p>Recover customers, estimates and linked photos for the selected operation. CompanyCam recovery applies only to dashboard-managed projects. Native sync is unchanged.</p>
     @if (operation!=0 && !Ready) { <p role="status">No Housecall Pro location mapped to this operation.</p> }
     <div class="d-flex gap-2 flex-wrap">
-        <button class="btn btn-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("Mission")'>Re-sync Mission Tracker</button>
+        <button class="btn btn-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("Mission")'>Re-sync Trench</button>
         <button class="btn btn-outline-primary" disabled="@(!Ready || busy)" @onclick='()=>Run("CompanyCam")'>Re-sync CompanyCam</button>
         <button class="btn btn-link" disabled="@(busy || operation==0)" @onclick="Refresh">Refresh status</button>
     </div>
     <p role="status">@message</p>
-    @foreach (var r in requests) { <small>@r.Requested.ToString("u") · @r.Destination · @r.Result</small> }
+    @foreach (var r in requests) { <small>@r.Requested.ToString("u") · @(r.Destination=="Mission" ? "Trench" : r.Destination) · @r.Result</small> }
 </section>
 </AuthorizeView>
 @code {

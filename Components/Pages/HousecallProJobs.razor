@@ -10,6 +10,7 @@
 @inject OperationAccessService OperationAccess
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject HousecallProDataService HousecallPro
+@inject MissionBridge Bridge
 
 <PageTitle>Housecall Pro Jobs</PageTitle>
 <section class="dashboard-shell">
@@ -186,6 +187,22 @@
             .Where(x => allowed.Contains(x.LocalOperationId) && x.InternalStatus != HousecallProEstimateStatuses.FollowUpComplete);
 
         if (operationId != 0) query = query.Where(x => x.LocalOperationId == operationId);
+        // Keep deleted HCP jobs available for historical accounting without listing
+        // them as field work. Only an explicit deletion in this company's feed counts.
+        if (string.IsNullOrWhiteSpace(ReceivablesFilter))
+        {
+            foreach (var localId in allowed.Where(id=>operationId==0 || operationId==id))
+            {
+                if (Bridge.Binding(localId) is not { } binding) continue;
+                var removed=db.Database.SqlQuery<int>($"""
+                    SELECT j."Id" AS "Value" FROM "HousecallProJobs" j JOIN mission_dispatch m
+                      ON j."LocalOperationId"=m.local_id AND j."ExternalId"=m.external_id
+                    WHERE m.local_id={localId} AND m.operation={binding.Operation} AND m.account={binding.Account}
+                      AND m.kind=1 AND m.payload->>'Deleted'='true'
+                    """);
+                query=query.Where(x=>!removed.Contains(x.Id));
+            }
+        }
         var explicitlySelectedCanceledStatus =
             status.Equals("user canceled", StringComparison.OrdinalIgnoreCase) ||
             status.Equals("pro canceled", StringComparison.OrdinalIgnoreCase) ||
