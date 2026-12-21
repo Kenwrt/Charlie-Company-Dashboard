@@ -1,0 +1,51 @@
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject MissionBridge Bridge
+@inject OperationAccessService Access
+@inject AuthenticationStateProvider Authentication
+@inject IAuthorizationService Authorization
+@inject IDbContextFactory<ApplicationDbContext> Factory
+@inject ILogger<MissionScanList> Logger
+
+@if (items.Length>0)
+{
+    <section class="activity-panel mb-4">
+        <h2>Trench scans</h2>
+        @foreach (var scan in items)
+        {
+            <div class="py-2" @key="scan.Id">
+                <a href="@($"trench/scans/{LocalId}/{scan.Id:D}")" data-enhance-nav="false">
+                    @(scan.Kind.EndsWith("-receipt") ? "Receipt" : "Document") PDF
+                </a>
+                <small>Synced @scan.Received.UtcDateTime.ToString("u")</small>
+            </div>
+        }
+    </section>
+}
+else if (unavailable) { <p role="status">Trench scans are temporarily unavailable.</p> }
+
+@code {
+    [Parameter] public int LocalId {get;set;}
+    [Parameter] public string ExternalId {get;set;}="";
+    [Parameter] public bool Job {get;set;}
+    MissionScans.Scan[] items=[];
+    bool unavailable;
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (Bridge.Binding(LocalId) is not { Publish:true } binding) return;
+            var user=(await Authentication.GetAuthenticationStateAsync()).User;
+            if (!(await Access.GetAccessibleOperationsAsync(user)).Any(x=>x.Id==LocalId)) return;
+            await using var db=await Factory.CreateDbContextAsync();
+            items=await MissionScans.List(db,binding,ExternalId,Job ? 1 : 0,
+                await MissionScans.Receipts(user,Authorization),CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            unavailable=true;
+            Logger.LogWarning("Trench scan list unavailable for operation {Operation} ({Failure})",LocalId,ex.GetType().Name);
+        }
+    }
+}

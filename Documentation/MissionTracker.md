@@ -18,6 +18,12 @@ The request proof is HMAC-SHA256 using the operation credential, encoded as hexa
 
 Customer IDs and estimate/option references come from source data. Missing identity, conflicting conversion, incomplete schedule records or unmapped employee assignments require review. A missing schedule remains unscheduled. Crew membership is separate from the primary employee. Missing arrays preserve prior values. Explicit empty arrays clear them. Contact details fill blank fields and preserve local corrections.
 
+## Trench scan PDFs
+
+The signed scan-pdfs routes use the existing per-operation publication binding. GET returns the accepted version and revision per scan. POST carries a four-byte big-endian metadata length, UTF-8 metadata and the PDF in one signed body (64 MiB maximum). Zero pages with no PDF withdraws an existing reference. The receiver requires the exact account, local operation, work kind and external ID in the active dispatch feed. It rejects receipt uploads for estimates. It stores PDFs privately using DocumentObjectStore under trench/scans. Versioned objects remain private when superseded. Only the current non-withdrawn reference is downloadable.
+
+Job and estimate detail pages list matching PDFs under Trench scans. Downloads recheck the assignment and current source record. Receipts additionally require the finance policy and Administrator or LocalOperator access. This is Dashboard storage only. No native CompanyCam, Housecall Pro attachment upload or accounting entry is involved. The existing mission_reference schema supports these rows.
+
 ## Employee access
 
 Dashboard binding Employees maps a source employee ID to a Dashboard Identity user ID. The feed requires current operation membership, confirmed email, no forced password change and no active lockout. Enable Integrations__EmployeeDirectory on Mission for managed enrollment. In Mission Administration, load active employees, select the immutable source identifier and enter the confirmed Mission account email. A Mission organization administrator must grant the enrollment. It creates a technician seat without receipt access and a matching assignment binding. The feed cannot create credentials, promote administrators or grant receipt access.

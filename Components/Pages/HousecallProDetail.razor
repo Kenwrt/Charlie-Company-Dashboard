@@ -30,6 +30,8 @@ else{
     <p><a href="@($"hcp/{(Kind.Equals("jobs",StringComparison.OrdinalIgnoreCase)?"jobs":"estimates")}")">Back to list</a></p>
     @if(localJob is not null || localEstimate is not null)
     {
+        <MissionScanList @key="(OperationSlug,Kind,ExternalId,nameof(MissionScanList))" LocalId="@(localJob?.LocalOperationId ?? localEstimate!.LocalOperationId)"
+            ExternalId="@ExternalId" Job="@(localJob!=null)" />
         <MissionTimeline @key="(OperationSlug,Kind,ExternalId)" LocalId="@(localJob?.LocalOperationId ?? localEstimate!.LocalOperationId)"
             ExternalId="@ExternalId" Job="@(localJob!=null)" />
     }

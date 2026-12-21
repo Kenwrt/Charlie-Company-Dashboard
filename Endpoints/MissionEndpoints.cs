@@ -32,16 +32,21 @@ public static class MissionEndpoints
                 !auth.StartsWith("Bearer ",StringComparison.Ordinal) || auth.Length!=71 || !auth[7..].All(Uri.IsHexDigit))
                 return Results.Unauthorized();
             byte[] body=[];
+            var scan=HttpMethods.IsPost(req.Method) && req.Path.Value!.TrimEnd('/').EndsWith("/scan-pdfs",StringComparison.OrdinalIgnoreCase);
+            if (scan && http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly:false } limit)
+                limit.MaxRequestBodySize=67108864;
+            if (scan && (!b.Publish || req.ContentLength is not (>=5 and <=67108864) ||
+                req.ContentType!="application/octet-stream")) return Results.BadRequest();
             var image=HttpMethods.IsPost(req.Method) && req.Path.Value!.EndsWith("/estimator-photo",StringComparison.OrdinalIgnoreCase);
             if (image && (!b.Publish || req.ContentLength is not (>=1 and <=23000000) || !req.HasJsonContentType()))
                 return Results.BadRequest();
-            if (!image && HttpMethods.IsPost(req.Method))
+            if (!scan && !image && HttpMethods.IsPost(req.Method))
             {
                 if (req.ContentLength is not (>=1 and <=4096) || !req.HasJsonContentType()) return Results.BadRequest();
                 body=new byte[(int)req.ContentLength.Value];
                 await req.Body.ReadExactlyAsync(body,ct);
             }
-            var digest=image ? req.Headers["X-Mission-Digest"].ToString() : Convert.ToHexString(SHA256.HashData(body));
+            var digest=image || scan ? req.Headers["X-Mission-Digest"].ToString() : Convert.ToHexString(SHA256.HashData(body));
             if (digest.Length!=64 || !digest.All(Uri.IsHexDigit)) return Results.BadRequest();
             var message=$"{req.Method}\n{req.PathBase}{req.Path}{req.QueryString}\n{b.Organization:D}\n{b.Account}\n{stamp}\n{nonce}\n{digest}";
             var signature=HMACSHA256.HashData(Encoding.UTF8.GetBytes(b.Credential),Encoding.UTF8.GetBytes(message));
@@ -50,7 +55,7 @@ public static class MissionEndpoints
                 INSERT INTO mission_nonce(operation,nonce) VALUES ({operation},{id}) ON CONFLICT DO NOTHING
                 """,ct)!=1) return Results.Conflict();
             await db.Database.ExecuteSqlRawAsync("DELETE FROM mission_nonce WHERE received < now() - interval '15 minutes'",ct);
-            if (image)
+            if (image || scan)
             {
                 body=new byte[(int)req.ContentLength!.Value];
                 await req.Body.ReadExactlyAsync(body,ct);
@@ -106,6 +111,13 @@ public static class MissionEndpoints
             if (picture==null) return Results.BadRequest();
             return await EstimatorGallery.Receive(db,Bound(http),provider,storage,picture,ct);
         });
+        group.MapGet("/{operation:guid}/scan-pdfs",MissionScans.Index);
+        group.MapPost("/{operation:guid}/scan-pdfs", (HttpContext http,ApplicationDbContext db,
+            DocumentObjectStore store,CancellationToken ct) =>
+            MissionScans.Receive(db,Bound(http),store,(byte[])http.Items[typeof(Reference)]!,ct))
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(67108864));
+        app.MapGet("/trench/scans/{localId:int}/{id:guid}",MissionScans.Download)
+            .RequireAuthorization(policy=>policy.RequireRole(ApplicationRoles.Administrator,ApplicationRoles.OperationsManager,ApplicationRoles.LocalOperator));
         group.MapPost("/{operation:guid}/documentation",Publish);
     }
 
@@ -130,7 +142,7 @@ public static class MissionEndpoints
                 AND account={b.Account} AND external_id={r.ExternalTicketId} AND ({r.Withdrawn} OR payload->>'Deleted'='false'))
             ON CONFLICT(operation,local_id,account,entry) DO UPDATE SET revision=excluded.revision,
                 kind=excluded.kind,withdrawn=excluded.withdrawn,event_key=excluded.event_key,received=now()
-            WHERE mission_reference.external_id=excluded.external_id AND
+            WHERE mission_reference.kind NOT LIKE 'scan-%' AND mission_reference.external_id=excluded.external_id AND
                 (excluded.revision>mission_reference.revision OR (excluded.revision=mission_reference.revision
                 AND (excluded.withdrawn OR mission_reference.event_key=excluded.event_key)))
             """,ct);
