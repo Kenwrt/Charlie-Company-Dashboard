@@ -11,6 +11,8 @@ internal static class MissionWindow
     {
         var now=DateTimeOffset.UtcNow;
         var start=now.AddDays(-60);
+        // Job versions use the HCP update time, never the local import time. Keep deletion
+        // notices for both kinds so Trench can archive them without showing them as projects.
         // Older dispatch snapshots predate CreatedAt. Use the dashboard estimate date
         // or job schedule until the next ordinary refresh supplies creation dates.
         return db.Database.SqlQuery<Row>($"""
@@ -18,7 +20,7 @@ internal static class MissionWindow
                    (m.payload->>'Deleted')::boolean AS "Deleted"
             FROM mission_dispatch m
             WHERE m.operation={b.Operation} AND m.local_id={b.LocalId} AND m.account={b.Account}
-            AND ( (m.payload->>'Deleted')::boolean AND m.version BETWEEN {start} AND {now}
+            AND ( (m.kind=1 OR (m.payload->>'Deleted')::boolean) AND m.version BETWEEN {start} AND {now}
                 OR coalesce((m.payload->>'CreatedAt')::timestamptz,
                     (SELECT e."EstimateDate" FROM "HousecallProEstimates" e WHERE m.kind=0 AND
                         e."LocalOperationId"=m.local_id AND e."ExternalId"=m.external_id LIMIT 1),
