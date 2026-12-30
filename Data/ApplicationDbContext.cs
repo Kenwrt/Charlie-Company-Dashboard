@@ -33,6 +33,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<PriceApprovalRule> PriceApprovalRules => Set<PriceApprovalRule>();
     public DbSet<CatalogSyncJob> CatalogSyncJobs => Set<CatalogSyncJob>();
     public DbSet<QuoteCase> QuoteCases => Set<QuoteCase>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<CustomerContact> CustomerContacts => Set<CustomerContact>();
+    public DbSet<CustomerProperty> CustomerProperties => Set<CustomerProperty>();
+    public DbSet<CustomerEstimateJob> CustomerEstimateJobs => Set<CustomerEstimateJob>();
     public DbSet<QuoteVersion> QuoteVersions => Set<QuoteVersion>();
     public DbSet<QuoteLine> QuoteLines => Set<QuoteLine>();
     public DbSet<QuoteProjectTask> QuoteProjectTasks => Set<QuoteProjectTask>();
@@ -76,6 +80,30 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<Customer>(c =>
+        {
+            c.HasAlternateKey(x => new { x.LocalOperationId, x.Id });
+            c.HasIndex(x => new { x.LocalOperationId, x.HousecallProCustomerId }).IsUnique();
+            c.HasOne<LocalOperation>().WithMany().HasForeignKey(x => x.LocalOperationId).OnDelete(DeleteBehavior.Restrict);
+            c.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            c.Property(x => x.NeedsReview).HasDefaultValue(true);
+            c.HasMany(x => x.Contacts).WithOne().HasForeignKey(x => new { x.LocalOperationId, x.CustomerId })
+                .HasPrincipalKey(x => new { x.LocalOperationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            c.HasMany(x => x.Properties).WithOne().HasForeignKey(x => new { x.LocalOperationId, x.CustomerId })
+                .HasPrincipalKey(x => new { x.LocalOperationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            c.HasMany(x => x.Estimates).WithOne().HasForeignKey(x => new { x.LocalOperationId, x.CustomerId })
+                .HasPrincipalKey(x => new { x.LocalOperationId, x.Id }).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_HousecallProEstimates_Customer");
+            c.HasMany(x => x.Jobs).WithOne().HasForeignKey(x => new { x.LocalOperationId, x.CustomerId })
+                .HasPrincipalKey(x => new { x.LocalOperationId, x.Id }).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_HousecallProJobs_Customer");
+            c.HasMany(x => x.Quotes).WithOne().HasForeignKey(x => new { x.LocalOperationId, x.CustomerId })
+                .HasPrincipalKey(x => new { x.LocalOperationId, x.Id }).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_QuoteCases_Customer");
+        });
+        builder.Entity<CustomerContact>().HasIndex(x => new { x.LocalOperationId, x.CustomerId, x.Kind, x.Value }).IsUnique();
+        builder.Entity<CustomerProperty>().HasIndex(x => new { x.LocalOperationId, x.CustomerId, x.Address }).IsUnique();
+        builder.Entity<CustomerEstimateJob>().HasNoKey().ToView("CustomerEstimateJobs");
+        builder.Entity<HousecallProJob>().Property(x => x.CustomerId).ValueGeneratedOnAddOrUpdate();
+        builder.Entity<HousecallProEstimate>().Property(x => x.CustomerId).ValueGeneratedOnAddOrUpdate();
+        builder.Entity<QuoteCase>().Property(x => x.CustomerId).ValueGeneratedOnAddOrUpdate();
         builder.Entity<EstimateMediaLink>(entry =>
         {
             entry.ToTable("EstimateMediaLinks");

@@ -4922,6 +4922,101 @@ namespace CharleyCompany.Dashboard.Web.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.Customer", b =>
+            {
+                b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+                b.Property<int>("LocalOperationId").HasColumnType("integer");
+                b.HasKey("Id");
+                b.Property<string>("DisplayName").HasColumnType("text");
+                b.Property<string>("HousecallProCustomerId").HasColumnType("text");
+                b.Property<DateTimeOffset>("CreatedAt").ValueGeneratedOnAdd().HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
+                b.Property<bool>("NeedsReview").ValueGeneratedOnAdd().HasColumnType("boolean").HasDefaultValue(true);
+                b.HasAlternateKey("LocalOperationId","Id");
+                b.HasIndex("LocalOperationId","HousecallProCustomerId").IsUnique();
+                b.ToTable("Customers");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CustomerContact", b =>
+            {
+                b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+                b.Property<int>("LocalOperationId").HasColumnType("integer");
+                b.HasKey("Id");
+                b.Property<long>("CustomerId").HasColumnType("bigint");
+                b.Property<string>("Label").HasColumnType("text");
+                b.Property<string>("Kind").IsRequired().HasColumnType("text");
+                b.Property<string>("Value").IsRequired().HasColumnType("text");
+                b.HasIndex("LocalOperationId","CustomerId","Kind","Value").IsUnique();
+                b.ToTable("CustomerContacts");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CustomerProperty", b =>
+            {
+                b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+                b.Property<int>("LocalOperationId").HasColumnType("integer");
+                b.HasKey("Id");
+                b.Property<long>("CustomerId").HasColumnType("bigint");
+                b.Property<string>("Label").HasColumnType("text");
+                b.Property<string>("Address").IsRequired().HasColumnType("text");
+                b.HasIndex("LocalOperationId","CustomerId","Address").IsUnique();
+                b.ToTable("CustomerProperties");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CustomerEstimateJob", b =>
+            {
+                b.Property<int>("LocalOperationId").HasColumnType("integer");
+                b.Property<long>("CustomerId").HasColumnType("bigint");
+                b.Property<int>("EstimateId").HasColumnType("integer");
+                b.Property<int>("JobId").HasColumnType("integer");
+                b.HasNoKey();
+                b.ToTable((string)null);
+                b.ToView("CustomerEstimateJobs");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.Customer", b =>
+            {
+                b.HasOne("CharleyCompany.Dashboard.Web.Data.LocalOperation",null).WithMany().HasForeignKey("LocalOperationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.HousecallProEstimate", b =>
+            {
+                b.Property<long>("CustomerId").ValueGeneratedOnAddOrUpdate().HasColumnType("bigint");
+                b.HasIndex("LocalOperationId","CustomerId");
+                b.Property<string>("HousecallProCustomerId").HasColumnType("text");
+                b.PrimitiveCollection<string[]>("ProviderOptionIds").HasColumnType("text[]");
+                b.HasOne("CharleyCompany.Dashboard.Web.Data.Customer",null).WithMany("Estimates").HasForeignKey("LocalOperationId","CustomerId").HasPrincipalKey("LocalOperationId","Id").OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_HousecallProEstimates_Customer");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.HousecallProJob", b =>
+            {
+                b.Property<long>("CustomerId").ValueGeneratedOnAddOrUpdate().HasColumnType("bigint");
+                b.HasIndex("LocalOperationId","CustomerId");
+                b.Property<string>("HousecallProCustomerId").HasColumnType("text");
+                b.PrimitiveCollection<string[]>("ProviderOriginIds").HasColumnType("text[]");
+                b.Property<string>("OriginalEstimateExternalId").HasColumnType("text");
+                b.HasOne("CharleyCompany.Dashboard.Web.Data.Customer",null).WithMany("Jobs").HasForeignKey("LocalOperationId","CustomerId").HasPrincipalKey("LocalOperationId","Id").OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_HousecallProJobs_Customer");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.QuoteCase", b =>
+            {
+                b.Property<long>("CustomerId").ValueGeneratedOnAddOrUpdate().HasColumnType("bigint");
+                b.HasIndex("LocalOperationId","CustomerId");
+                b.HasOne("CharleyCompany.Dashboard.Web.Data.Customer",null).WithMany("Quotes").HasForeignKey("LocalOperationId","CustomerId").HasPrincipalKey("LocalOperationId","Id").OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_QuoteCases_Customer");
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CustomerContact", b =>
+            {
+                b.HasOne("CharleyCompany.Dashboard.Web.Data.Customer",null).WithMany("Contacts").HasForeignKey("LocalOperationId","CustomerId").HasPrincipalKey("LocalOperationId","Id").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+
+            modelBuilder.Entity("CharleyCompany.Dashboard.Web.Data.CustomerProperty", b =>
+            {
+                b.HasOne("CharleyCompany.Dashboard.Web.Data.Customer",null).WithMany("Properties").HasForeignKey("LocalOperationId","CustomerId").HasPrincipalKey("LocalOperationId","Id").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+
+
 #pragma warning restore 612, 618
         }
     }

@@ -114,6 +114,7 @@ public static class ProjectPhotoGuidance
 
 public sealed class QuoteCase
 {
+    public long CustomerId { get; private set; }
     public int Id { get; set; }
     public int LocalOperationId { get; set; }
     public LocalOperation LocalOperation { get; set; } = null!;

@@ -270,6 +270,11 @@ public sealed class HousecallProDataService(
                 existingJobs[externalId] = record;
             }
             record.JobNumber = Text(item, "invoice_number") ?? Text(item, "job_number");
+            record.HousecallProCustomerId = CustomerValue(item, "id") ?? Text(item, "customer_id") ?? record.HousecallProCustomerId;
+            record.OriginalEstimateExternalId = Text(item, "original_estimate_id") ?? record.OriginalEstimateExternalId;
+            if (item.TryGetProperty("original_estimate_uuids", out var origins) && origins.ValueKind == JsonValueKind.Array)
+                record.ProviderOriginIds = origins.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String)
+                    .Select(x => x.GetString()).OfType<string>().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
             record.CustomerName = CustomerName(item);
             record.CreatedByName = CreatorName(item) ?? record.CreatedByName;
             record.CustomerEmail = CustomerValue(item, "email");
@@ -300,6 +305,10 @@ public sealed class HousecallProDataService(
                 existingEstimates[externalId] = record;
             }
             record.EstimateNumber = Text(item, "estimate_number") ?? Text(item, "number");
+            if (item.TryGetProperty("options", out var estimateOptions) && estimateOptions.ValueKind == JsonValueKind.Array)
+                record.ProviderOptionIds = estimateOptions.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object)
+                    .Select(x => Text(x, "id")).OfType<string>().Distinct().ToArray();
+            record.HousecallProCustomerId = CustomerValue(item, "id") ?? Text(item, "customer_id") ?? record.HousecallProCustomerId;
             record.CustomerName = CustomerName(item);
             record.CreatedByName = CreatorName(item) ?? record.CreatedByName;
             record.CustomerEmail = CustomerValue(item, "email");

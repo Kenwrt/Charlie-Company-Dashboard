@@ -4,6 +4,10 @@ namespace CharleyCompany.Dashboard.Web.Data;
 
 public sealed class HousecallProJob
 {
+    public long CustomerId { get; private set; }
+    public string? HousecallProCustomerId { get; set; }
+    public string? OriginalEstimateExternalId { get; set; }
+    public string[]? ProviderOriginIds { get; set; }
     public int Id { get; set; }
     public int LocalOperationId { get; set; }
     public LocalOperation LocalOperation { get; set; } = null!;
@@ -109,6 +113,9 @@ public sealed class HousecallProJobProgressEvent
 
 public sealed class HousecallProEstimate
 {
+    public string[]? ProviderOptionIds { get; set; }
+    public long CustomerId { get; private set; }
+    public string? HousecallProCustomerId { get; set; }
     public int Id { get; set; }
     public int LocalOperationId { get; set; }
     public LocalOperation LocalOperation { get; set; } = null!;
