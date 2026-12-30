@@ -1,0 +1,188 @@
+@font-face {
+    font-family: Anton;
+    src: url("anton.woff2") format("woff2");
+    font-display: swap;
+}
+@font-face {
+    font-family: Oswald;
+    src: url("oswald.woff2") format("woff2");
+    font-weight: 200 700;
+    font-display: swap;
+}
+@font-face {
+    font-family: Inter;
+    src: url("inter.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+}
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("jetbrains-mono.woff2") format("woff2");
+    font-weight: 100 800;
+    font-display: swap;
+}
+
+:root {
+    --tms-black: #0f0f0e;
+    --tms-surface: #1a1a18;
+    --tms-line: #2e2c28;
+    --tms-bone: #f2efe8;
+    --tms-brass: #b8873a;
+    --tms-gold: #d2ae63;
+    --tms-action: #f9c228;
+    --tms-muted: #bdb8ae;
+    --tms-display: Anton, Impact, "Arial Black", sans-serif;
+    --tms-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+.page {
+    font-family: Inter, system-ui, sans-serif;
+}
+
+/* Keep the dark canvas local to the overview and entity dashboards. */
+main:has(.central-command) {
+    background: var(--tms-black);
+    min-height: 100vh;
+}
+
+.central-command {
+    --bs-body-bg: var(--tms-black);
+    --bs-body-color: var(--tms-bone);
+    --bs-secondary-color: var(--tms-muted);
+    --bs-border-color: #625d52;
+    color: var(--tms-bone);
+    background: var(--tms-black);
+    font-variant-numeric: tabular-nums;
+}
+
+.central-command .dashboard-header {
+    align-items: center;
+    flex-wrap: wrap;
+    padding-block: .75rem 1.5rem;
+    border-bottom: 1px solid var(--tms-brass);
+}
+
+.central-command .dashboard-header > div:first-child {
+    flex: 1 1 24rem;
+    min-width: 0;
+}
+
+.central-command .eyebrow,
+.central-command .metric-card span {
+    font: 600 .75rem/1.45 var(--tms-mono);
+    text-transform: uppercase;
+    letter-spacing: .16em;
+    color: var(--tms-gold);
+}
+
+.central-command .dashboard-header h1 {
+    font: 400 clamp(2.25rem, 5.2vw, 5rem)/1.02 var(--tms-display);
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+    color: var(--tms-bone);
+    margin-block: .55rem .8rem;
+}
+
+.central-command h2 {
+    font: 600 clamp(1.5rem, 2.2vw, 2rem)/1.15 Oswald, sans-serif;
+    text-transform: uppercase;
+    color: var(--tms-bone);
+    margin-bottom: .5rem;
+}
+
+.central-command :is(.dashboard-status, .activity-panel, .local-entity-panel, .metric-card, .local-entity-card, .activity-item, .empty-state) {
+    background: var(--tms-surface);
+    border-color: var(--tms-line);
+    border-radius: 4px;
+    box-shadow: none;
+    color: var(--tms-bone);
+    min-width: 0;
+}
+
+.central-command :is(.activity-panel .metric-card, .local-entity-card, .activity-item, .empty-state) {
+    background: var(--tms-black);
+}
+
+.central-command :is(.dashboard-subtitle, .dashboard-status small, .metric-card small, .activity-panel p, .local-entity-panel p,
+    .local-entity-card span, .local-entity-card dt, .notification-panel summary small, .notification-panel-hint,
+    .activity-item span, .activity-item time, .empty-state) {
+    color: var(--tms-muted);
+}
+
+.central-command :is(.local-entity-card strong, .local-entity-card dd, .notification-panel summary strong, .activity-item strong) {
+    color: var(--tms-bone);
+}
+
+.central-command .metric-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.central-command .metric-card::before {
+    background: var(--tms-brass);
+    border-radius: 4px 4px 0 0;
+    height: 3px;
+}
+
+.central-command .accent-expired::before { background: var(--tms-action); }
+.central-command .accent-expenses::before { background: #df7965; }
+.central-command .accent-revenue::before { background: #80b78e; }
+.central-command .job-risk-panel { border-top-color: #df7965; }
+
+.central-command .metric-card strong {
+    font: 600 clamp(1.5rem, 2vw, 2rem)/1.2 Oswald, sans-serif;
+    color: var(--tms-bone);
+    margin-bottom: .75rem;
+}
+
+.central-command :is(.metric-card, .local-entity-card, .activity-item, .dashboard-status) {
+    overflow-wrap: anywhere;
+}
+
+.central-command :is(.metric-card-link, .local-entity-card):is(:hover, :focus) {
+    border-color: var(--tms-gold);
+}
+
+.central-command :focus-visible {
+    outline: 2px solid var(--tms-action);
+    outline-offset: 2px;
+}
+
+.central-command .finance-table th {
+    background: var(--tms-black);
+    color: var(--tms-gold);
+}
+
+.central-command .finance-table td { color: var(--tms-bone); }
+.central-command :is(.finance-table th, .finance-table td, .notification-panel[open] summary) {
+    border-bottom-color: var(--tms-line);
+}
+
+.central-command .risk-row-Critical { background: #412322; }
+.central-command .risk-row-Warning { background: #372d19; }
+.central-command .forecast-jobs-scroll { scrollbar-color: var(--tms-brass) var(--tms-black); }
+.central-command .forecast-jobs-scroll::-webkit-scrollbar-track { background: var(--tms-black); }
+.central-command .forecast-jobs-scroll::-webkit-scrollbar-thumb {
+    background: var(--tms-brass);
+    border-color: var(--tms-black);
+}
+
+.central-command :is(.back-link, .finance-table a:not(.btn), .btn-link) {
+    color: var(--tms-action);
+}
+
+.central-command .btn-outline-primary {
+    --bs-btn-color: var(--tms-action);
+    --bs-btn-border-color: var(--tms-brass);
+    --bs-btn-hover-color: var(--tms-black);
+    --bs-btn-hover-bg: var(--tms-action);
+    --bs-btn-hover-border-color: var(--tms-action);
+}
+
+@media (max-width: 780px) {
+    .central-command .dashboard-header { align-items: stretch; }
+    .central-command .dashboard-header > div:first-child { flex: auto; }
+    .central-command :is(.activity-item, .notification-panel summary) {
+        flex-wrap: wrap;
+        gap: .5rem;
+    }
+}
