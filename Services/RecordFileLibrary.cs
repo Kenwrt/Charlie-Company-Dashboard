@@ -84,6 +84,9 @@ public sealed class RecordFileLibrary(IDbContextFactory<ApplicationDbContext> fa
                   SELECT 1 FROM "QuoteCases" w JOIN "HousecallProEstimates" h ON h."ExternalId"=w."HousecallProQuoteId"
                    AND h."LocalOperationId"=w."LocalOperationId" AND h."CustomerId"=w."CustomerId"
                   WHERE w."Id"={target.Target} AND h."Id"=f.estimate))
+              OR ({target.Kind}='work' AND EXISTS (
+                  SELECT 1 FROM centcom_job_sources s WHERE s.id={target.Target} AND s.op=f.op
+                    AND s.customer=f.customer AND s.kind=f.kind AND s.target=f.target))
               OR ({target.Kind}='job' AND EXISTS (
                   SELECT 1 FROM "CustomerEstimateJobs" j WHERE j."CustomerId"=f.customer AND j."LocalOperationId"=f.op
                   AND j."JobId"={target.Target} AND j."EstimateId"=coalesce(f.estimate,e."Id"))))
@@ -118,7 +121,10 @@ public sealed class RecordFileLibrary(IDbContextFactory<ApplicationDbContext> fa
             JOIN record_file_targets t ON t.op=d.local_id AND t.customer={target.Customer}
                 AND t.kind=CASE WHEN d.kind=1 THEN 'job' ELSE 'estimate' END
                 AND t.target=coalesce(j."Id",e."Id")
-            WHERE ({target.Kind}='customer' OR (t.kind={target.Kind} AND t.target={target.Target}))
+            WHERE ({target.Kind}='customer' OR (t.kind={target.Kind} AND t.target={target.Target})
+                OR ({target.Kind}='work' AND EXISTS (
+                    SELECT 1 FROM centcom_job_sources s WHERE s.id={target.Target} AND s.op=t.op
+                      AND s.customer=t.customer AND s.kind=t.kind AND s.target=t.target)))
                 AND ((r.kind='estimator-copy' AND r.body->>'Gallery' IS NULL AND r.body->>'Kind' IN ('video','photo','design'))
                     OR (r.kind<>'estimator-copy' AND NOT EXISTS(
                         SELECT 1 FROM copies c WHERE c.body->>'Source'=r.entry::text AND c.body->>'Gallery' IS NOT NULL

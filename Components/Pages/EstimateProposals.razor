@@ -3,6 +3,8 @@
 @using CharleyCompany.Dashboard.Web.Data
 @using CharleyCompany.Dashboard.Web.Services
 @inject ProposalService Service
+@inject CentComJobs Jobs
+@inject NavigationManager Navigation
 @inject AuthenticationStateProvider Auth
 <PageTitle>Official proposals</PageTitle>
 
@@ -49,6 +51,24 @@
                 {
                     <a href="@($"/record-files/{p.Executed}")" download data-enhance-nav="false">Download signed PDF</a>
                     <a href="@($"/record-files/{p.Evidence}")" download data-enhance-nav="false">Download signature evidence (JSON)</a>
+                    @if(job!=null)
+                    {
+                        <a class="btn btn-outline-primary mt-3" href="@($"/centcom/jobs/{job.Id}")">View job CC-@job.Id · version @job.Contract.Revision</a>
+                    }
+                    else if(v.QuoteCase.Status==QuoteStatuses.Approved && ProposalService.Current(v,p))
+                    {
+                        @if(converting==p.Id)
+                        {
+                            <p class="mt-3">Create a CentCom job for @p.Details().CustomerName at @p.Details().Address for @p.Details().Total.ToString("C2")? The signed version and its files stay linked. This does not dispatch work or create an invoice in Housecall Pro.</p>
+                            <button class="btn btn-primary" @onclick="()=>ConvertJob(p.Id)">Confirm job creation</button>
+                            <button class="btn btn-link" @onclick="()=>converting=null">Cancel</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-primary mt-3" @onclick="()=>converting=p.Id">Convert signed estimate to job</button>
+                        }
+                    }
+                    else { <p>Only the latest unchanged, approved version can be converted.</p> }
                 }
                 else if(p.State is not ("Revoked" or "Signing"))
                 {
@@ -82,7 +102,14 @@
     private ProposalPanel? panel;
     private string recipient="",scope="",terms="";
     private string? message;
-    private Guid? review,revoke;
+    private Guid? review,revoke,converting;
+    private JobOrigin? job;
+    private async Task ConvertJob(Guid id)
+    {
+        long saved=0;
+        await Run(async u=>saved=await Jobs.ConvertSigned(u,id));
+        if(saved>0)Navigation.NavigateTo($"/centcom/jobs/{saved}");
+    }
     private bool busy;
     private static string Stamp(DateTimeOffset time)=>time.ToString("MMM d, yyyy HH:mm 'UTC'");
     protected override async Task OnParametersSetAsync()
@@ -97,12 +124,15 @@
         if(busy)return;
         busy=true;
         message=null;
-        review=revoke=null;
+        review=revoke=converting=null;
         try
         {
             var user=(await Auth.GetAuthenticationStateAsync()).User;
             if(action!=null)await action(user);
-            panel=await Service.Panel(user,QuoteId);
+            var quote=QuoteId;
+            var current=await Service.Panel(user,quote);
+            var linked=(await Jobs.Find(user,quote)).SingleOrDefault();
+            if(QuoteId==quote){panel=current;job=linked;}
         }
         catch(ProposalError e){message=e.Message;}
         catch(Exception){message="Could not confirm the operation. Refresh status before retrying.";}

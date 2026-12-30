@@ -1,0 +1,92 @@
+@page "/centcom/jobs"
+@page "/centcom/jobs/{JobId:long}"
+@attribute [Authorize(Roles = RecordFileLibrary.Roles)]
+@using CharleyCompany.Dashboard.Web.Services
+@inject CentComJobs Jobs
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>CentCom jobs</PageTitle>
+<section class="dashboard-shell">
+    @if(JobId==null)
+    {
+        <div class="dashboard-header">
+            <div>
+                <p class="eyebrow">Signed estimates</p>
+                <h1>CentCom jobs</h1>
+                <p>Open an estimate’s Official proposals page to convert a signed version.</p>
+            </div>
+            <a class="btn btn-primary" href="/estimates">View estimates</a>
+        </div>
+        @if(rows.Count==0){<p>No converted jobs in your assigned operations.</p>}
+        else
+        {
+            <label>Find a job<input type="search" class="form-control mb-3" @bind="search" @bind:event="oninput" placeholder="Job number, customer or address" /></label>
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead><tr><th>Job</th><th>Customer</th><th>Site</th><th>Estimate</th><th>Signed total</th><th>Created (UTC)</th></tr></thead>
+                    <tbody>
+                    @foreach(var row in rows)
+                    {
+                        var c=row.Contract;
+                        if(!($"CC-{row.Id} {c.CustomerName} {c.Address} {c.Estimate}").Contains(search.Trim(),StringComparison.OrdinalIgnoreCase))continue;
+                        <tr><td><a href="@($"/centcom/jobs/{row.Id}")">CC-@row.Id</a></td><td>@c.CustomerName</td><td>@c.Address</td>
+                            <td>@c.Estimate · v@c.Revision</td><td>@c.Total.ToString("C2")</td><td>@row.Created.ToString("MMM d, yyyy")</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+    else if(rows.SingleOrDefault() is { } job)
+    {
+        var c=job.Contract;
+        <a href="/centcom/jobs">← CentCom jobs</a>
+        <div class="dashboard-header">
+            <div><p class="eyebrow">@c.Company</p><h1>Job CC-@job.Id</h1>
+                <p>@c.CustomerName · @c.Address</p></div>
+            <a class="btn btn-primary" href="@($"/files/{job.Customer}/work/{job.Id}")">Job files and uploads</a>
+        </div>
+        <p>Created @job.Created.ToString("MMM d, yyyy HH:mm") UTC from
+            <a href="@($"/estimates/{job.Quote}/proposals")">estimate @c.Estimate · version @c.Revision</a>.
+            Signed @job.Accepted.ToString("MMM d, yyyy HH:mm") UTC.</p>
+        <nav class="d-flex flex-wrap gap-3 mb-4">
+            <a href="@($"/files/{job.Customer}/customer/{job.Customer}")">Customer file history</a>
+            <a href="@($"/estimates/{job.Quote}")">Estimate workspace</a>
+            <a href="@($"/record-files/{job.Original}")" download data-enhance-nav="false">Original PDF</a>
+            <a href="@($"/record-files/{job.Executed}")" download data-enhance-nav="false">Signed PDF</a>
+            <a href="@($"/record-files/{job.Evidence}")" download data-enhance-nav="false">Signature evidence</a>
+        </nav>
+        <h2 class="h5">Signed scope of work</h2>
+        <p style="white-space:pre-wrap;overflow-wrap:anywhere">@c.Scope</p>
+        <table class="table">
+            <thead><tr><th>Included work</th><th class="text-end">Amount (USD)</th></tr></thead>
+            <tbody>
+            @foreach(var line in c.Items)
+            {
+                <tr><td>@line.Description</td><td class="text-end">@line.Amount.ToString("C2")</td></tr>
+            }
+            </tbody>
+            <tfoot>
+                <tr><td>Subtotal</td><td class="text-end">@c.Subtotal.ToString("C2")</td></tr>
+                <tr><td>Discount</td><td class="text-end">@c.Discount.ToString("C2")</td></tr>
+                <tr><td>Tax</td><td class="text-end">@c.Tax.ToString("C2")</td></tr>
+                <tr><th>Signed total</th><th class="text-end">@c.Total.ToString("C2")</th></tr>
+            </tfoot>
+        </table>
+        <h2 class="h5">Terms and payment arrangements</h2>
+        <p style="white-space:pre-wrap;overflow-wrap:anywhere">@c.Terms</p>
+    }
+    else { <p>Job unavailable.</p> }
+</section>
+@code {
+    [Parameter] public long? JobId {get;set;}
+    private List<JobOrigin> rows=[];
+    private string search="";
+    protected override async Task OnParametersSetAsync()
+    {
+        var id=JobId;
+        rows=[];
+        var result=await Jobs.Find((await Auth.GetAuthenticationStateAsync()).User,id:id);
+        if(id==JobId)rows=result;
+    }
+}

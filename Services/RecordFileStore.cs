@@ -43,11 +43,11 @@ public sealed class RecordFileStore(DocumentObjectStore objects)
         data.Position=0;
         // Record intent before object I/O, including when the client later disconnects.
         var created=await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO record_files(id,op,customer,estimate,job,quote,origin,source_id,object_key,
+            INSERT INTO record_files(id,op,customer,estimate,job,quote,work,origin,source_id,object_key,
                 filename,mime,size_bytes,digest,category,actor,captured)
             SELECT {id},op,customer,CASE WHEN kind='estimate' THEN target::integer END,
                 CASE WHEN kind='job' THEN target::integer END,CASE WHEN kind='quote' THEN target::integer END,
-                {origin},{source?.Source},{key},{name},{mime},{data.Length},{digest},{category},{actor},{captured}
+                CASE WHEN kind='work' THEN target END,{origin},{source?.Source},{key},{name},{mime},{data.Length},{digest},{category},{actor},{captured}
             FROM record_file_targets WHERE op={target.Operation} AND customer={target.Customer}
                 AND kind={target.Kind} AND target={target.Target}
             ON CONFLICT(origin,source_id) DO NOTHING
