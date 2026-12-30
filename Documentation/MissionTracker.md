@@ -22,7 +22,7 @@ Customer IDs and estimate/option references come from source data. Missing ident
 
 The signed scan-pdfs routes use the existing per-operation publication binding. GET returns the accepted version and revision per scan. POST carries a four-byte big-endian metadata length, UTF-8 metadata and the PDF in one signed body (64 MiB maximum). Zero pages with no PDF withdraws an existing reference. The receiver requires the exact account, local operation, work kind and external ID in the active dispatch feed. It rejects receipt uploads for estimates. It stores PDFs privately using DocumentObjectStore under trench/scans. Versioned objects remain private when superseded. Only the current non-withdrawn reference is downloadable.
 
-Job and estimate detail pages list matching PDFs under Trench scans. Downloads recheck the assignment and current source record. Receipts additionally require the finance policy and Administrator or LocalOperator access. This is Dashboard storage only. No native CompanyCam, Housecall Pro attachment upload or accounting entry is involved. The existing mission_reference schema supports these rows.
+Job and estimate detail pages list matching PDFs under Trench scans. Downloads recheck the assignment and current source record. Receipts additionally require the finance policy and Administrator or LocalOperator access. Non-receipt PDFs are also queued for Housecall Pro delivery. Receipts are available from local Finance for manual accounting. No native CompanyCam changes or accounting entries are involved. The existing mission_reference schema supports these rows.
 
 ## Employee access
 
@@ -61,3 +61,9 @@ For a publishing operation, the signed estimator-photo endpoint accepts normaliz
 Signed customer and project lookups use the operation, account and Housecall Pro customer ID. Historical project photo lists are requested individually. Routine dispatch retains the 60-day window.
 
 The production Mission integration copies existing and new gallery and task photos to private project-photos/v1 keys in the configured dashboard R2 bucket. Original formats are preserved. The worker retries failed copies each minute and rechecks stored objects daily. Gallery and Mission photo reads can recover from R2 when the working file is unavailable. Removed records are excluded from reads and new copies. Existing archived bytes are retained pending explicit retention or purge instructions. Never make these objects public.
+
+## Mission Companion design and estimator copies
+
+The signed studio availability and submission routes use the existing dashboard DeckPreviewGateway. The operation must be active and opted into publication. Consent is required per brief. One request key represents one view. Revisions reuse the preceding result as their input. The protected request record in mission_reference retains the gateway asset and job for idempotent polling. Returned PNGs are archived before delivery. The estimator has its own R2 objects and gallery index. Job-only records without an estimate remain available on the scoped job detail. The estimator-video route accepts signed MP4 and WebM files up to 64 MiB.
+
+New photos, design sources and outputs, videos and non-receipt PDFs are indexed in mission_reference and queued for Housecall Pro. A matching eligible job takes priority, otherwise a single unambiguous estimate option is required. Sending is claimed before transmission. Unconfirmed sends require read-back or review and are never automatically posted twice. Receipt PDFs remain restricted to authorized finance users on the dashboard and excluded from estimator and Housecall Pro delivery. No accounting entries are created. Existing accepted historical records are not automatically republished.

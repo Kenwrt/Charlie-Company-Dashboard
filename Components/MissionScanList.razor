@@ -8,6 +8,23 @@
 @inject IDbContextFactory<ApplicationDbContext> Factory
 @inject ILogger<MissionScanList> Logger
 
+@if (files.Length>0)
+{
+    <section class="activity-panel mb-4">
+        <h2>Trench project files</h2>
+        @foreach (var row in files)
+        {
+            var copy=MissionFiles.Parse(row);
+            <div class="py-2" @key="row.Id">
+                <a href="@($"trench/files/{LocalId}/{row.Id:D}")" data-enhance-nav="false">
+                    @(copy.Kind=="design" ? "Design result" : copy.Kind=="video" ? "Video" : "Photo")
+                </a>
+                <small>@copy.Captured.UtcDateTime.ToString("u") · Housecall Pro
+                    @(copy.State=="Sent" ? "confirmed" : copy.State=="Sending" ? "awaiting confirmation" : "pending")</small>
+            </div>
+        }
+    </section>
+}
 @if (items.Length>0)
 {
     <section class="activity-panel mb-4">
@@ -30,6 +47,7 @@ else if (unavailable) { <p role="status">Trench scans are temporarily unavailabl
     [Parameter] public string ExternalId {get;set;}="";
     [Parameter] public bool Job {get;set;}
     MissionScans.Scan[] items=[];
+    MissionFiles.FileRow[] files=[];
     bool unavailable;
     protected override async Task OnInitializedAsync()
     {
@@ -39,6 +57,9 @@ else if (unavailable) { <p role="status">Trench scans are temporarily unavailabl
             var user=(await Authentication.GetAuthenticationStateAsync()).User;
             if (!(await Access.GetAccessibleOperationsAsync(user)).Any(x=>x.Id==LocalId)) return;
             await using var db=await Factory.CreateDbContextAsync();
+            var indexed=await MissionFiles.Rows(db,binding).Where(x=>x.External==ExternalId).OrderByDescending(x=>x.Received).ToListAsync();
+            files=indexed.Where(x=>MissionFiles.Parse(x) is var f && f.WorkKind==(Job ? 1 : 0) &&
+                f.Kind!="document" && f.State!="Removed").ToArray();
             items=await MissionScans.List(db,binding,ExternalId,Job ? 1 : 0,
                 await MissionScans.Receipts(user,Authorization),CancellationToken.None);
         }

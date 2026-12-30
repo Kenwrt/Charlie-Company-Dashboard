@@ -18,9 +18,23 @@ public sealed class EstimateMediaStorage(IConfiguration configuration, DocumentO
 
     internal bool Contains(EstimateMediaItem item) => Find(item) is not null;
 
+    static (string Extension,string ContentType)[] Formats(string kind) => kind switch
+    {
+        "video" => [("mp4","video/mp4"),("webm","video/webm")],
+        "document" => [("pdf","application/pdf")],
+        _ => PhotoFormats
+    };
+
+    internal async Task PutMission(string key, MediaBytes media,CancellationToken ct)
+    {
+        if (archive?.IsConfigured!=true) throw new InvalidOperationException("Estimator archive unavailable.");
+        using var input=new MemoryStream(media.Bytes,false);
+        await archive.PutAsync(key,input,media.ContentType,ct);
+    }
+
     private (string Path, string Extension, string ContentType)? Find(EstimateMediaItem item)
     {
-        (string Extension, string ContentType)[] formats = item.Kind == "video" ? [("mp4", "video/mp4")] : PhotoFormats;
+        (string Extension, string ContentType)[] formats = Formats(item.Kind);
         foreach (var (extension, contentType) in formats)
         {
             var path = Path.Combine(ItemDirectory(item), $"original.{extension}");
@@ -36,11 +50,11 @@ public sealed class EstimateMediaStorage(IConfiguration configuration, DocumentO
     {
         if (Find(item) is { } file)
             return new(await File.ReadAllBytesAsync(file.Path,ct),file.ContentType,file.Extension);
-        if (item.Kind!="photo" || item.RemovedAt!=null || archive?.IsConfigured!=true) return null;
+        if (item.RemovedAt!=null || archive?.IsConfigured!=true) return null;
         try
         {
             using var response=await archive.GetAsync(ArchiveKey(item),ct);
-            var format=PhotoFormats.FirstOrDefault(x=>x.ContentType==response.Headers.ContentType);
+            var format=Formats(item.Kind).FirstOrDefault(x=>x.ContentType==response.Headers.ContentType);
             if (format.Extension==null || response.ContentLength is <=0 or >67108864) return null;
             using var buffer=new MemoryStream();
             await response.ResponseStream.CopyToAsync(buffer,ct);

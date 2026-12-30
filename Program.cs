@@ -140,6 +140,7 @@ try
     builder.Services.AddMemoryCache();
     builder.Services.AddScoped<OperationAccessService>();
     builder.Services.AddScoped<MissionBridge>();
+    builder.Services.AddHostedService<MissionDelivery>();
     builder.Services.AddScoped<RecoveryQueue>();
     builder.Services.AddSingleton<DashboardPhotoSource>();
     builder.Services.AddHostedService<RecoveryWorker>();

@@ -12,7 +12,7 @@ public sealed class EstimateMediaWorkspaceService(
     OperationAccessService access,
     EstimateMediaProvider provider,
     EstimateMediaStorage storage,
-    IOptions<EstimateMediaPilotOptions> pilot)
+    IOptions<EstimateMediaPilotOptions> pilot, MissionBridge? bridge=null)
 {
     public async Task<EstimateMediaView?> ReadAsync(ClaimsPrincipal user, int quoteId, CancellationToken ct = default)
     {
@@ -96,7 +96,7 @@ public sealed class EstimateMediaWorkspaceService(
     public async Task<int> ImportDesignPhotosAsync(ClaimsPrincipal user, int quoteId, int versionId, int taskId, int[] selected)
     {
         var ids = selected.Distinct().ToArray();
-        if (ids.Length is < 1 or > 2) throw new PilotMediaException("Choose one or two CompanyCam photos.");
+        if (ids.Length is < 1 or > 2) throw new PilotMediaException("Choose one or two project photos.");
         await using var db = await database.CreateDbContextAsync();
         var link = await ScopedLinkAsync(db, user, quoteId, CancellationToken.None) ?? throw Unavailable();
         var task = await db.Set<QuoteProjectTask>().SingleOrDefaultAsync(row => row.Id == taskId &&
@@ -120,14 +120,14 @@ public sealed class EstimateMediaWorkspaceService(
 
                 var file = await DownloadAsync(db, link, id, CancellationToken.None, photoOnly: true);
                 if (file.Bytes.Length > 8 * 1024 * 1024)
-                    throw new PilotMediaException("Choose CompanyCam photos within the design gateway's 8 MiB limit.");
+                    throw new PilotMediaException("Choose project photos within the design gateway's 8 MiB limit.");
                 Directory.CreateDirectory(directory);
                 var path = Path.Combine(directory, $"{Guid.NewGuid():N}.{file.Extension}");
                 created.Add(path);
                 await File.WriteAllBytesAsync(path, file.Bytes);
                 db.Add(new QuoteProjectTaskPhoto
                 {
-                    QuoteProjectTaskId = taskId, RequirementKey = reference, RequirementLabel = "CompanyCam photo",
+                    QuoteProjectTaskId = taskId, RequirementKey = reference, RequirementLabel = "Project photo",
                     OriginalFileName = $"{reference}.{file.Extension}", StoragePath = path,
                     ContentType = file.ContentType, FileSize = file.Bytes.Length
                 });
@@ -147,7 +147,7 @@ public sealed class EstimateMediaWorkspaceService(
     {
         if (!user.IsInRole(ApplicationRoles.Administrator) && !user.IsInRole(ApplicationRoles.LocalOperator))
             return null;
-        var ids = (await access.GetAccessibleOperationsAsync(user)).Where(row => pilot.Value.IncludesOperation(row.Slug))
+        var ids = (await access.GetAccessibleOperationsAsync(user)).Where(row => pilot.Value.IncludesOperation(row.Slug) || bridge?.Binding(row.Id) is {Publish:true})
             .Select(row => row.Id).ToArray();
         return await db.Set<EstimateMediaLink>().AsNoTracking().SingleOrDefaultAsync(row => row.QuoteId == quoteId &&
             ids.Contains(row.LocalOperationId) && db.Set<QuoteCase>().Any(quote => quote.Id == quoteId
@@ -158,7 +158,7 @@ public sealed class EstimateMediaWorkspaceService(
         CancellationToken ct, bool photoOnly = false)
     {
         var row = await db.Set<EstimateMediaItem>().AsNoTracking().SingleOrDefaultAsync(item =>
-            item.Id == mediaId && item.LinkId == link.Id && item.RemovedAt == null && (!photoOnly || item.Kind == "photo"), ct);
+            item.Id == mediaId && item.LinkId == link.Id && item.RemovedAt == null && (!photoOnly || item.Kind == "photo" || item.Kind=="design"), ct);
         if (row is null) throw Unavailable();
         return await storage.ReadAsync(row, ct) ?? throw Unavailable();
     }

@@ -13,7 +13,7 @@ internal static class MissionScans
     internal sealed record Scan(Guid Id,string ExternalId,string Kind,int Revision,string Version,bool Withdrawn,DateTimeOffset Received);
     sealed record Upload(Guid Id,string ExternalId,int WorkKind,bool Receipt,int Revision,string Version,int Pages);
     static string Type(int kind,bool receipt) => $"scan-{kind}-{(receipt ? "receipt" : "document")}";
-    static string Key(MissionBinding b,Guid id,string version) => $"trench/scans/{b.Operation:N}/{b.LocalId}/{id:N}/{version}.pdf";
+    internal static string Key(MissionBinding b,Guid id,string version) => $"trench/scans/{b.Operation:N}/{b.LocalId}/{id:N}/{version}.pdf";
 
     static IQueryable<Scan> References(ApplicationDbContext db,MissionBinding b) => db.Database.SqlQuery<Scan>($"""
         SELECT entry AS "Id",external_id AS "ExternalId",kind AS "Kind",revision AS "Revision",
@@ -36,7 +36,7 @@ internal static class MissionScans
                 external_id={externalId} AND kind={kind} AND payload->>'Deleted'='false'
             """).AnyAsync(ct);
 
-    public static async Task<IResult> Receive(ApplicationDbContext db,MissionBinding b,DocumentObjectStore store,byte[] body,CancellationToken ct)
+    public static async Task<IResult> Receive(ApplicationDbContext db,MissionBinding b,DocumentObjectStore store,EstimateMediaStorage storage,byte[] body,CancellationToken ct)
     {
         if (!b.Publish || !store.IsConfigured) return Results.NotFound();
         if (body.Length<5) return Results.BadRequest();
@@ -82,6 +82,8 @@ internal static class MissionScans
               AND excluded.revision=mission_reference.revision+1
             """,ct);
         if (count!=1) return Results.Conflict();
+        if (!item.Receipt && !await MissionFiles.Document(db,b,storage,item.Id,item.ExternalId,item.WorkKind,
+            item.Version,withdrawn ? null : body[offset..],ct)) return Results.Conflict();
         await tx.CommitAsync(ct);
         return Results.Ok();
     }

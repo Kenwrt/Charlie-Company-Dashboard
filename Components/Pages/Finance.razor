@@ -37,6 +37,11 @@
         <div class="alert alert-danger" role="alert">@errorMessage</div>
     }
 
+    @if (IsEntityView && string.IsNullOrWhiteSpace(errorMessage))
+    {
+        <MissionFileIndex @key="EntitySlug" Receipts="true" Slug="@EntitySlug" />
+    }
+
     <div class="metric-grid finance-metric-grid">
         @foreach (var metric in BuildFinanceMetrics(currentSummary, currentMetricAudits))
         {

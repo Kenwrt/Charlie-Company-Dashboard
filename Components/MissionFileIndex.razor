@@ -1,0 +1,82 @@
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@inject MissionBridge Bridge
+@inject OperationAccessService Access
+@inject AuthenticationStateProvider Authentication
+@inject IAuthorizationService Authorization
+@inject IDbContextFactory<ApplicationDbContext> Factory
+
+@if (allowed)
+{
+    <details class="activity-panel mb-3">
+        <summary class="fw-semibold">@(Receipts ? "Mission receipt PDFs for accounting" : "Mission files for estimating")</summary>
+        <button class="btn btn-outline-secondary my-2" disabled="@loading" @onclick="Load">@(loaded ? "Refresh files" : "Load files")</button>
+        @if (failed) { <p role="status">Could not load files. Try again.</p> }
+        else if (loaded && rows.Count==0) { <p>No matching files.</p> }
+        @foreach (var file in rows.OrderByDescending(x=>x.Received))
+        {
+            <div class="py-2 border-top">
+                <a href="@($"trench/{(Receipts ? "scans" : "files")}/{file.Local}/{file.Id:D}")" data-enhance-nav="false">
+                    @file.Operation · @file.Work #@file.Number · @file.Label
+                </a>
+                <small>@file.Received.UtcDateTime.ToString("u")</small>
+            </div>
+        }
+        @if (more) { <button class="btn btn-link" disabled="@loading" @onclick="More">Show older files</button> }
+    </details>
+}
+@code {
+    [Parameter] public bool Receipts {get;set;}
+    [Parameter] public string? Slug {get;set;}
+    sealed record Line(int Local,string Operation,Guid Id,string Number,string Work,string Label,DateTimeOffset Received);
+    readonly List<Line> rows=[];
+    int limit=40;
+    bool allowed,loaded,loading,failed,more;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user=(await Authentication.GetAuthenticationStateAsync()).User;
+        allowed=Receipts ? !string.IsNullOrWhiteSpace(Slug) && await MissionScans.Receipts(user,Authorization)
+            : user.IsInRole(ApplicationRoles.Administrator) || user.IsInRole(ApplicationRoles.LocalOperator);
+    }
+    async Task More() { limit+=40; await Load(); }
+    async Task Load()
+    {
+        if (!allowed || loading) return;
+        loading=true;
+        failed=more=false;
+        rows.Clear();
+        try
+        {
+            var user=(await Authentication.GetAuthenticationStateAsync()).User;
+            if (Receipts && !await MissionScans.Receipts(user,Authorization)) return;
+            await using var db=await Factory.CreateDbContextAsync();
+            foreach (var op in await Access.GetAccessibleOperationsAsync(user))
+            {
+                if (Receipts && op.Slug!=Slug || Bridge.Binding(op.Id) is not {Publish:true} b) continue;
+                var kind=Receipts ? "scan-1-receipt" : "estimator-copy";
+                var files=await db.Database.SqlQuery<MissionFiles.FileRow>($"""
+                    SELECT entry AS "Id",external_id AS "External",event_key AS "Body",revision AS "Revision",received AS "Received"
+                    FROM mission_reference WHERE operation={b.Operation} AND local_id={b.LocalId} AND account={b.Account}
+                    AND kind={kind} AND NOT withdrawn
+                    """).OrderByDescending(x=>x.Received).ThenBy(x=>x.Id).Take(limit+1).ToListAsync();
+                more|=files.Count>limit;
+                foreach (var file in files.Take(limit))
+                {
+                    var copy=Receipts ? null : MissionFiles.Parse(file);
+                    if (copy?.State=="Removed") continue;
+                    var work=await MissionFiles.Project(db,b,file.External,copy?.WorkKind ?? 1,CancellationToken.None);
+                    if (work==null) continue;
+                    rows.Add(new(op.Id,op.Name,file.Id,work.Number,work.Kind==1 ? "Job" : "Estimate",
+                        Receipts ? "Receipt PDF" : copy!.Kind,copy?.Captured ?? file.Received));
+                }
+            }
+            loaded=true;
+        }
+        catch { failed=true; }
+        finally { loading=false; }
+    }
+}

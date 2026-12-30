@@ -4,7 +4,7 @@
 @inject ILogger<EstimateMediaPanel> Logger
 
 <details class="border rounded p-3 my-3">
-    <summary class="fw-semibold">@(TaskId is null ? "General photos and videos" : "Choose design photos")</summary>
+    <summary class="fw-semibold">@(TaskId is null ? "Project photos, videos and documents" : "Choose design photos")</summary>
     <button type="button" class="btn btn-outline-secondary my-2" disabled="@busy" @onclick="LoadAsync">
         @(loaded ? "Refresh media" : "Load gallery")
     </button>
@@ -26,18 +26,22 @@
         {
             <p>No media has been imported yet.</p>
         }
-        @if (TaskId.HasValue && state.Media.Any(item => item.Kind == "photo"))
+        @if (TaskId.HasValue && state.Media.Any(item => item.Kind is "photo" or "design"))
         {
             <p>Choose up to two photos. Each becomes available as a primary overview in Design Previews, which renders one photo per request.</p>
         }
         <div class="row g-3">
-            @foreach (var item in state.Media.Where(item => TaskId is null || item.Kind == "photo"))
+            @foreach (var item in state.Media.Where(item => TaskId is null || item.Kind is "photo" or "design"))
             {
                 var url = $"/estimate-media/{QuoteId}/{item.Id}";
                 <div class="col-lg-4 col-md-6" @key="item.Id">
                     @if (item.Kind is "photo" or "design")
                     {
                         <a href="@url"><img src="@url" class="img-fluid rounded" loading="lazy" alt="@(item.Kind == "design" ? "CentCom design image" : "Project photo")" /></a>
+                    }
+                    else if (item.Kind=="document")
+                    {
+                        <a href="@url" data-enhance-nav="false">Open scanned PDF</a>
                     }
                     else
                     {
@@ -74,7 +78,7 @@
                 </div>
             }
         </div>
-        @if (TaskId.HasValue && state.Media.Any(item => item.Kind == "photo"))
+        @if (TaskId.HasValue && state.Media.Any(item => item.Kind is "photo" or "design"))
         {
             <button type="button" class="btn btn-primary mt-3" disabled="@(busy || selection.Count == 0)" @onclick="ImportAsync">
                 Add selected photos to Design Previews
@@ -132,7 +136,7 @@
         if (TaskId is not int task) return;
         var count = await Media.ImportDesignPhotosAsync(user, QuoteId, VersionId, task, selection.ToArray());
         selection.Clear();
-        message = count > 0 ? $"Added {count} CompanyCam photo(s) to this design task." : "The selected photos are already available.";
+        message = count > 0 ? $"Added {count} project photo(s) to this design task." : "The selected photos are already available.";
         await PhotosImported.InvokeAsync();
     });
 

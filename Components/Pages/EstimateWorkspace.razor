@@ -17,6 +17,7 @@
 @inject EstimateMaterialEmailService EstimateMaterialEmails
 @inject EstimateAdminAuditEmailService EstimateAdminAuditEmails
 @inject DeckPreviewService DeckPreviews
+@inject MissionBridge MissionMediaBridge
 @inject Microsoft.Extensions.Options.IOptions<CharleyCompany.Dashboard.Web.Options.EstimateMediaPilotOptions> EstimateMediaOptions
 @inject IWebHostEnvironment Environment
 @inject IConfiguration Configuration
@@ -57,7 +58,7 @@ else
             <div class="alert alert-info">@message</div>
         }
 
-        @if (EstimateMediaOptions.Value.IncludesOperation(quote.LocalOperation.Slug))
+        @if (EstimateMediaOptions.Value.IncludesOperation(quote.LocalOperation.Slug) || MissionMediaBridge.Binding(quote.LocalOperationId) is {Publish:true})
         {
             <EstimateMediaPanel @key="QuoteId" QuoteId="QuoteId" />
         }
