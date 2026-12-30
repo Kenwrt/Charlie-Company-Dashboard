@@ -106,6 +106,7 @@ public static class MissionEndpoints
             http.Response.Headers["X-Content-Type-Options"]="nosniff";
             return Results.Bytes(file.Bytes,file.ContentType);
         });
+        group.MapPost("/{operation:guid}/remove-series-file",MissionRemoval.Receive);
         group.MapPost("/{operation:guid}/estimator-photo",async (HttpContext http,ApplicationDbContext db,
             EstimateMediaProvider provider,EstimateMediaStorage storage,CancellationToken ct)=>
         {

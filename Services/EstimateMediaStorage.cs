@@ -16,6 +16,13 @@ public sealed class EstimateMediaStorage(IConfiguration configuration, DocumentO
     private string ItemDirectory(EstimateMediaItem item) =>
         Path.Combine(Root, "originals", item.LinkId.ToString(), item.Id.ToString());
 
+    internal void RemoveMissionOriginal(EstimateMediaItem item)
+    {
+        if (!item.SourceId.StartsWith("mission-",StringComparison.Ordinal)) throw new InvalidOperationException();
+        foreach (var format in Formats(item.Kind))
+            File.Delete(Path.Combine(ItemDirectory(item),$"original.{format.Extension}"));
+    }
+
     internal bool Contains(EstimateMediaItem item) => Find(item) is not null;
 
     static (string Extension,string ContentType)[] Formats(string kind) => kind switch

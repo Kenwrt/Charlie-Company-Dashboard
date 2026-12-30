@@ -68,5 +68,29 @@ public sealed class DocumentObjectStore : IDisposable
         catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return false; }
     }
 
+    internal async Task RemoveMissionFile(string key,CancellationToken ct)
+    {
+        if (client==null || !(key.StartsWith("trench/estimator/",StringComparison.Ordinal) ||
+            key.StartsWith("project-photos/v1/gallery/",StringComparison.Ordinal))) throw new InvalidOperationException();
+        await client.DeleteObjectAsync(bucket,key,ct);
+    }
+
+    internal async Task RemoveMissionScans(MissionBinding binding,Guid scan,CancellationToken ct)
+    {
+        if (client==null) throw new InvalidOperationException();
+        var prefix=$"trench/scans/{binding.Operation:N}/{binding.LocalId}/{scan:N}/";
+        string? cursor=null;
+        do
+        {
+            var result=await client.ListObjectsV2Async(new ListObjectsV2Request {
+                BucketName=bucket,Prefix=prefix,ContinuationToken=cursor },ct);
+            foreach (var item in result.S3Objects ?? [])
+                if (item.Key.StartsWith(prefix,StringComparison.Ordinal) &&
+                    Regex.IsMatch(item.Key[prefix.Length..],@"^[a-fA-F0-9]{64}[.]pdf$"))
+                    await client.DeleteObjectAsync(bucket,item.Key,ct);
+            cursor=result.NextContinuationToken;
+        } while (!string.IsNullOrEmpty(cursor));
+    }
+
     public void Dispose() => client?.Dispose();
 }

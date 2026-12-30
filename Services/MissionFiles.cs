@@ -62,6 +62,7 @@ internal static class MissionFiles
                 estimate.CustomerName,estimate.Address,null,ct);
         await using var tx=db.Database.CurrentTransaction==null ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({BitConverter.ToInt64(index.ToByteArray())})",ct);
+        if (await MissionRemoval.Deleted(db,b,id,ct)) return false;
         existing=await Rows(db,b).SingleOrDefaultAsync(x=>x.Id==index,ct);
         if (existing!=null) return existing.External==external && Parse(existing).WorkKind==kind;
         var key=$"trench/estimator/{b.Operation:N}/{b.LocalId}/{index:N}.{bytes.Extension}";

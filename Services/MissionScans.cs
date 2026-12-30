@@ -54,6 +54,7 @@ internal static class MissionScans
         var kind=Type(item.WorkKind,item.Receipt);
         await using var tx=await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({BitConverter.ToInt64(item.Id.ToByteArray())})",ct);
+        if (await MissionRemoval.Deleted(db,b,item.Id,ct)) return Results.Conflict();
         var prior=await References(db,b).SingleOrDefaultAsync(x=>x.Id==item.Id,ct);
         if (prior!=null && (prior.ExternalId!=item.ExternalId || prior.Kind!=kind)) return Results.Conflict();
         if (prior!=null && prior.Revision==item.Revision && prior.Version==item.Version && prior.Withdrawn==withdrawn)
