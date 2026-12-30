@@ -81,7 +81,7 @@
                     <div>@f.Category · <a href="@($"/files/{customer.Id}/{f.Kind}/{f.Target}")">@f.Label</a> · @f.Origin</div>
                     <small>@f.Captured.ToString("MMM d, yyyy HH:mm") UTC @(f.Size>0 ? "· "+Size(f.Size) : "")</small>
                 </div>
-                @if(f.Origin=="upload")
+                @if(f.Origin=="upload" && f.Category is not ("Official proposal" or "Signed proposal" or "Signature evidence"))
                 {
                     @if(confirm==f.Id)
                     {

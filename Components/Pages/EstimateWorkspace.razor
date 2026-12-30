@@ -42,6 +42,7 @@ else
                 <p class="eyebrow">@quote.LocalOperation.EffectiveDisplayName</p>
                 <h1>Preliminary Estimate</h1>
                 <a href="@($"/files/{quote.CustomerId}/quote/{quote.Id}")" target="_blank" rel="noopener">Workspace files ↗</a>
+                <a href="@($"/estimates/{quote.Id}/proposals")">Official proposals</a>
                 <p class="dashboard-subtitle">
                     Housecall Pro Estimate #@(quote.HousecallProEstimateNumber ?? "Not provided")
                 </p>
@@ -764,13 +765,13 @@ else
             @if (version.Status == "Approved")
             {
                 <section class="activity-panel">
-                    <p>Accepted pricing is locked.</p>
+                    <p>Pricing is locked.</p>
                     <button class="btn btn-outline-primary" @onclick="CreateRevisionAsync">Create revision</button>
                 </section>
             }
             @foreach (var previous in quote.Versions.Where(item => item.OptionsJson != null && item.Status == "Approved"))
             {
-                <p><a href="@($"/estimates/{quote.Id}/versions/{previous.Id}/options")">View accepted options and prices for version @previous.VersionNumber</a></p>
+                <p><a href="@($"/estimates/{quote.Id}/versions/{previous.Id}/options")">View locked options and prices for version @previous.VersionNumber</a></p>
             }
         }
         @if (version?.OptionsJson is null)
@@ -999,7 +1000,7 @@ else
                 else if (version.Status == "Approved")
                 {
                     <button class="btn btn-outline-primary mt-3" @onclick="CreateRevisionAsync">Create revision</button>
-                    <div class="alert alert-success mt-2">Approved version is locked. Customer delivery remains disabled.</div>
+                    <div class="alert alert-success mt-2">Approved version is locked. Use Official proposals to prepare and send a PDF.</div>
                 }
                 @if (message is not null)
                 {
@@ -3111,7 +3112,7 @@ else
         tracked.ApprovedByUserId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         tracked.ApprovedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
-        await TransitionAsync(QuoteStatuses.Approved, "Estimate version approved. External update and customer email remain disabled.");
+        await TransitionAsync(QuoteStatuses.Approved, "Estimate version approved. Customer delivery requires a separate proposal send action.");
     }
 
     private async Task CreateRevisionAsync()

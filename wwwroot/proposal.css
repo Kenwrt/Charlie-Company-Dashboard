@@ -1,0 +1,13 @@
+body { margin:0; color:#152d3b; background:#edf3f4; font: 1rem/1.55 system-ui,sans-serif }
+main { max-width: 52rem; margin:auto; padding:clamp(1rem,4vw,3rem); background:white }
+header { color:#006767; font-weight:800; letter-spacing:.2em }
+h1,h2 { line-height:1.2 }
+iframe { width:100%; height:65vh; border:1px solid #ccd8dd; margin:1rem 0 }
+a { color:#006767; font-weight:600 }
+label { display:block; margin:1rem 0 }
+input,button { font:inherit; padding:.65rem; border:1px solid #657986; border-radius:5px }
+input:not([type=checkbox]) { display:block; box-sizing:border-box; width:100% }
+input[type=checkbox] { width:1.2rem; height:1.2rem; margin-right:.7rem; vertical-align:middle }
+button { background:#006767; color:white; cursor:pointer; font-weight:600 }
+button:disabled { opacity:.6 }
+#error { color:#913814 }

@@ -1,0 +1,111 @@
+@page "/estimates/{QuoteId:int}/proposals"
+@attribute [Authorize(Roles = RecordFileLibrary.Roles)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject ProposalService Service
+@inject AuthenticationStateProvider Auth
+<PageTitle>Official proposals</PageTitle>
+
+<div class="container py-4" style="max-width: 860px">
+    <a href="@($"/estimates/{QuoteId}")">← Estimate workspace</a>
+    <h1 class="mt-3">Official proposals</h1>
+    @if(message!=null){<p class="alert alert-info" role="status">@message</p>}
+    @if(panel?.Latest is { } v)
+    {
+        <p>@v.QuoteCase.CustomerName · @v.QuoteCase.CustomerAddress</p>
+        <h2 class="h5">Version @v.VersionNumber · @v.Total.ToString("C2")</h2>
+        @if(!ProposalService.Eligible(v))
+        {
+            <p>Confirm the customer name and address and lock complete, finalized pricing on the latest active version before preparing a proposal.</p>
+            @if(v.OptionsJson!=null && v.Status=="Draft")
+            {
+                <a href="@($"/estimates/{QuoteId}/versions/{v.Id}/options")">Review options and lock pricing</a>
+            }
+        }
+        else if(!panel.History.Any(p=>p.Version==v.Id && p.State!="Revoked"))
+        {
+            <fieldset disabled="@busy" class="card card-body mb-4">
+                <label>Recipient email<input type="email" class="form-control mb-3" maxlength="254" @bind="recipient" /></label>
+                <label>Customer-facing scope of work<textarea class="form-control mb-3" rows="5" maxlength="12000" @bind="scope"></textarea></label>
+                <label>Terms, exclusions and payment arrangements<textarea class="form-control mb-3" rows="6" maxlength="24000" @bind="terms"></textarea></label>
+                <p>Preparing saves a permanent PDF with the locked prices. You review it before sending.</p>
+                <button class="btn btn-primary" @onclick="()=>Run(u=>Service.Prepare(u,QuoteId,v.Id,recipient,scope,terms))">Prepare PDF</button>
+            </fieldset>
+        }
+        @foreach(var p in panel.History)
+        {
+            var expired=p.Expires<=DateTimeOffset.UtcNow;
+            <fieldset disabled="@busy" class="card card-body my-3" @key="p.Id">
+                <h2 class="h5">Version @p.Details().Revision · @(p.State=="Sent"?"Email accepted by provider":p.State)</h2>
+                <p>@p.Recipient · Prepared @Stamp(p.PreparedAt) · Offer expires @Stamp(p.Expires)</p>
+                @if(p.OpenedAt!=null){<div>PDF accessed @Stamp(p.OpenedAt.Value)</div>}
+                @if(p.AcceptedAt!=null){<div>Signature recorded @Stamp(p.AcceptedAt.Value)</div>}
+                @if(p.RevokedAt!=null){<div>Revoked @Stamp(p.RevokedAt.Value)</div>}
+                @if(p.State!="Preparing")
+                {
+                    <a href="@($"/record-files/{p.Original}")" download data-enhance-nav="false">Download original PDF</a>
+                }
+                @if(p.State=="Signed")
+                {
+                    <a href="@($"/record-files/{p.Executed}")" download data-enhance-nav="false">Download signed PDF</a>
+                    <a href="@($"/record-files/{p.Evidence}")" download data-enhance-nav="false">Download signature evidence (JSON)</a>
+                }
+                else if(p.State is not ("Revoked" or "Signing"))
+                {
+                    @if(expired || !ProposalService.Current(v,p))
+                    {
+                        <p>This offer has expired or the estimate has changed. Signing is disabled.</p>
+                    }
+                    else if(p.State=="Ready")
+                    {
+                        <label class="my-3"><input type="checkbox" checked="@(review==p.Id)" @onchange="e=>review=e.Value is true?p.Id:null" /> I reviewed the PDF and authorize sending it and a private signing link to @p.Recipient.</label>
+                        <button class="btn btn-primary" disabled="@(review!=p.Id)" @onclick="()=>Run(u=>Service.Send(u,p.Id))">Email proposal for signature</button>
+                    }
+                    @if(revoke==p.Id)
+                    {
+                        <button class="btn btn-danger mt-2" @onclick="()=>Run(u=>Service.Revoke(u,p.Id))">Confirm revocation and disable signing</button>
+                        <button class="btn btn-link" @onclick="()=>revoke=null">Cancel</button>
+                    }
+                    else
+                    {
+                        <button class="btn btn-link text-danger" @onclick="()=>revoke=p.Id">Revoke proposal</button>
+                    }
+                }
+            </fieldset>
+        }
+        <button class="btn btn-outline-secondary" disabled="@busy" @onclick="()=>Run(null)">Refresh status</button>
+    }
+    else if(panel!=null){<p>No accessible estimate version.</p>}
+</div>
+@code {
+    [Parameter] public int QuoteId {get;set;}
+    private ProposalPanel? panel;
+    private string recipient="",scope="",terms="";
+    private string? message;
+    private Guid? review,revoke;
+    private bool busy;
+    private static string Stamp(DateTimeOffset time)=>time.ToString("MMM d, yyyy HH:mm 'UTC'");
+    protected override async Task OnParametersSetAsync()
+    {
+        panel=null;
+        scope=terms="";
+        await Run(null);
+        recipient=panel?.Latest?.QuoteCase.CustomerEmail??"";
+    }
+    private async Task Run(Func<System.Security.Claims.ClaimsPrincipal,Task>? action)
+    {
+        if(busy)return;
+        busy=true;
+        message=null;
+        review=revoke=null;
+        try
+        {
+            var user=(await Auth.GetAuthenticationStateAsync()).User;
+            if(action!=null)await action(user);
+            panel=await Service.Panel(user,QuoteId);
+        }
+        catch(ProposalError e){message=e.Message;}
+        catch(Exception){message="Could not confirm the operation. Refresh status before retrying.";}
+        finally{busy=false;}
+    }
+}

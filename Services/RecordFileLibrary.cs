@@ -154,6 +154,7 @@ public sealed class RecordFileLibrary(IDbContextFactory<ApplicationDbContext> fa
         if(await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE record_files SET archived=now(),archived_by={actor}
             WHERE id={id} AND op=ANY({allowed}) AND origin='upload' AND archived IS NULL
+              AND category NOT IN ('Official proposal','Signed proposal','Signature evidence')
               AND (category<>'Receipt' OR {receipts})
               AND (actor={actor} OR {user.IsInRole(ApplicationRoles.Administrator)})
               AND EXISTS(SELECT 1 FROM record_file_library WHERE id={id})

@@ -82,7 +82,7 @@
             @if (!options.IsComplete) { <p>This list will update as you choose the remaining required options.</p> }
         </section>
         <section class="activity-panel">
-            <h2>@(version.Status == "Approved" ? "Accepted estimate" : options.IsComplete && choicesCurrent ? "Your selected estimate" : "Selections so far")</h2>
+            <h2>@(version.Status == "Approved" ? "Locked estimate" : options.IsComplete && choicesCurrent ? "Your selected estimate" : "Selections so far")</h2>
             <p>Selected options: @version.Subtotal.ToString("C2")</p>
             <p>Discount: @version.DiscountAmount.ToString("C2")</p>
             <p>Tax (@version.TaxRate.ToString("N2")%): @version.TaxAmount.ToString("C2")</p>
@@ -91,10 +91,13 @@
             {
                 <p>The estimator records these choices with the homeowner. Acceptance locks this version and its prices.</p>
                 <button class="btn btn-success" disabled="@(busy || !choicesCurrent || !options.IsComplete || !options.Selected.Any())" @onclick="ApproveAsync">Record homeowner acceptance</button>
+                <button class="btn btn-primary" disabled="@(busy || !choicesCurrent || !options.IsComplete || !options.Selected.Any())"
+                    @onclick="()=>RunAsync(()=>OptionsService.ApproveAsync(VersionId,version!.OptionsJson!,true))">Lock pricing for proposal</button>
             }
             else
             {
                 <p>These selections and prices are locked. Further changes require a new estimate revision.</p>
+                <a href="@($"/estimates/{QuoteId}/proposals")">Official proposals</a>
             }
         </section>
         <p><a href="@($"/estimates/{QuoteId}")">Return to estimate workspace</a></p>

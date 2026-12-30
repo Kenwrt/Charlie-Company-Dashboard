@@ -435,7 +435,7 @@ public sealed class EstimateOptionsService(
         await db.SaveChangesAsync();
     }
 
-    public async Task ApproveAsync(int versionId, string expectedJson)
+    public async Task ApproveAsync(int versionId, string expectedJson, bool forProposal = false)
     {
         await using var db = await factory.CreateDbContextAsync();
         var version = await LoadAsync(db, versionId);
@@ -445,6 +445,8 @@ public sealed class EstimateOptionsService(
         RequireCurrentTasks(version, options);
         if (!options.IsComplete || !options.Selected.Any())
             throw new InvalidOperationException("Choose one priced option for every required task before accepting the estimate.");
+        if (forProposal && options.Selected.Any(option => option.IsProvisionalPrice))
+            throw new InvalidOperationException("Finalize provisional pricing before locking a proposal.");
         if (version.DiscountAmount > options.CustomerPrice)
             throw new InvalidOperationException("The discount exceeds the selected price. Update the discount before acceptance.");
         if (options.Selected.Any(option => option.HasUnpricedMaterials))
@@ -454,7 +456,7 @@ public sealed class EstimateOptionsService(
         version.Status = "Approved";
         version.ApprovedAt = DateTimeOffset.UtcNow;
         version.ApprovedByUserId = (await authentication.GetAuthenticationStateAsync()).User.FindFirstValue(ClaimTypes.NameIdentifier);
-        await AuditAsync(db, version, $"Homeowner selections accepted and version locked at {version.Total:C2}.", QuoteStatuses.Approved);
+        await AuditAsync(db, version, forProposal ? "Pricing locked for proposal. Awaiting signature." : $"Homeowner selections accepted and version locked at {version.Total:C2}.", forProposal ? QuoteStatuses.OperatorReview : QuoteStatuses.Approved);
         await db.SaveChangesAsync();
     }
 

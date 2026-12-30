@@ -72,6 +72,13 @@ try
     builder.Services.AddSingleton<DocumentObjectStore>();
     builder.Services.AddSingleton<RecordFileStore>();
     builder.Services.AddScoped<RecordFileLibrary>();
+    builder.Services.AddSingleton<ProposalArchive>();
+    builder.Services.AddHostedService(sp=>sp.GetRequiredService<ProposalArchive>());
+    builder.Services.AddScoped<ProposalService>();
+    builder.Services.AddHttpClient("CentComProposals",client=>{
+        client.BaseAddress=new Uri("https://api.resend.com/");
+        client.Timeout=TimeSpan.FromSeconds(30);
+    }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false});
     builder.Services.AddHostedService<RecordFileImporter>();
     builder.Services.AddHttpClient<DocumentWorkingDrive>(client => client.Timeout = TimeSpan.FromSeconds(30))
         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -293,6 +300,7 @@ try
     app.MapEstimateMediaEndpoints();
     app.MapDocumentControlEndpoints();
     app.MapRecordFiles();
+    app.MapProposals();
     app.MapRazorComponents<App>()
         .AddInteractiveServerRenderMode();
 
