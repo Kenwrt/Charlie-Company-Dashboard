@@ -16,8 +16,15 @@ internal static class EstimatorGallery
     {
         await using var tx=db.Database.CurrentTransaction==null ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct) : null;
         var link=await db.Set<EstimateMediaLink>().SingleOrDefaultAsync(l=>l.LocalOperationId==op && l.EstimateId==estimateId,ct);
-        var quote=await db.Set<QuoteCase>().SingleOrDefaultAsync(q=>q.LocalOperationId==op && q.HousecallProQuoteId==estimateId,ct);
-        if (link!=null && (link.CompanyId!=account || quote?.Id!=link.QuoteId)) throw new InvalidDataException();
+        // An estimate may have multiple workspaces. Only the recorded binding
+        // identifies which one owns the gallery. Never guess for an unbound import.
+        if (link != null && link.CompanyId != account) throw new InvalidDataException();
+        var candidates = db.Set<QuoteCase>().Where(q => q.LocalOperationId == op && q.HousecallProQuoteId == estimateId);
+        if (link != null) candidates = candidates.Where(q => q.Id == link.QuoteId);
+        var matches = await candidates.Take(2).ToListAsync(ct);
+        if (matches.Count > 1 || (link != null && matches.Count == 0))
+            throw new InvalidDataException("Missing or ambiguous estimate workspace binding.");
+        var quote = matches.SingleOrDefault();
         if (quote==null)
         {
             quote=new QuoteCase {LocalOperationId=op,HousecallProQuoteId=estimateId,HousecallProEstimateNumber=number,
