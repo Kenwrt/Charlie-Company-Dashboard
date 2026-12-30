@@ -41,6 +41,7 @@ else
             <div>
                 <p class="eyebrow">@quote.LocalOperation.EffectiveDisplayName</p>
                 <h1>Preliminary Estimate</h1>
+                <a href="@($"/files/{quote.CustomerId}/quote/{quote.Id}")" target="_blank" rel="noopener">Workspace files ↗</a>
                 <p class="dashboard-subtitle">
                     Housecall Pro Estimate #@(quote.HousecallProEstimateNumber ?? "Not provided")
                 </p>

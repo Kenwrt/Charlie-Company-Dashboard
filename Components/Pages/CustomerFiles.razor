@@ -1,0 +1,169 @@
+@page "/files"
+@page "/files/{CustomerId:long}/{Kind}/{TargetId:long}"
+@attribute [Authorize(Roles = RecordFileLibrary.Roles)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject RecordFileLibrary Library
+@inject OperationAccessService Access
+@inject AuthenticationStateProvider Auth
+@inject NavigationManager Navigation
+
+<PageTitle>Customer files</PageTitle>
+<section class="files">
+    <p class="eyebrow">Central Command</p>
+    @if (customer is null || selected is null)
+    {
+        <h1>Customer files</h1>
+        @if (Kind!=null)
+        {
+            <p role="alert">This record is unavailable. <a href="/files">Find a customer</a></p>
+        }
+        else if (operations.Count==0)
+        {
+            <p>No assigned operations are available.</p>
+        }
+        else
+        {
+            <form class="picker" @onsubmit="Search" @onsubmit:preventDefault>
+                <label>Operation<select class="form-select" @bind="operation" @bind:after="Search">
+                    @foreach(var op in operations){<option value="@op.Id">@op.EffectiveDisplayName</option>}
+                </select></label>
+                <label class="grow">Find a customer<input class="form-control" maxlength="150" placeholder="Name, address, contact, estimate or job number" @bind="term" /></label>
+                <button class="btn btn-primary">Search</button>
+            </form>
+            @if(customers.Count>50){<p>Showing the first 50 matches. Refine your search to see more.</p>}
+            @if(customers.Count==0){<p>No matching customers found.</p>}
+            @foreach(var c in customers.Take(50))
+            {
+                <a class="rowlink" href="@($"/files/{c.Id}/customer/{c.Id}")">
+                    <strong>@c.Name</strong><span>Customer #@c.Id @(c.Review ? "· Needs review" : "") ›</span>
+                </a>
+            }
+        }
+    }
+    else
+    {
+        <a href="/files">‹ Customer files</a>
+        <h1>@customer.Name</h1>
+        <p>@operations.Single(x=>x.Id==customer.Operation).EffectiveDisplayName · Customer #@customer.Id @(customer.Review ? "· Needs review" : "")</p>
+        <label class="scope">File destination
+            <select class="form-select" value="@PathFor(selected)" @onchange="Change">
+                @foreach(var t in targets)
+                {
+                    <option value="@PathFor(t)">@(t.Kind=="customer" ? "Customer · all files" : t.Label)</option>
+                }
+            </select>
+        </label>
+        @if(!string.IsNullOrEmpty(message)){<p class="alert alert-info" role="status">@message</p>}
+        @if(Library.Available)
+        {
+            <form @key="selected" method="post" enctype="multipart/form-data" data-enhance="false" class="upload" action="@($"/record-files/{customer.Id}/{selected.Kind}/{selected.Target}")">
+                <AntiforgeryToken />
+                <strong>Add a file to @selected.Label</strong>
+                <div class="picker">
+                    <label class="grow">File<input class="form-control" type="file" required name="file" accept=".pdf,.docx,.jpg,.jpeg,.webp,.png,.mp4,.mov,.webm" /></label>
+                    <label>Category<select class="form-select" name="category">
+                        @foreach(var cat in RecordFileLibrary.Categories.Where(x=>x!="Receipt" || receipts)){<option selected="@(cat=="Other")">@cat</option>}
+                    </select></label>
+                    <button class="btn btn-primary">Upload</button>
+                </div>
+                <small>PDF, DOCX, JPG, PNG, WebP, MP4, MOV or WebM · Up to 64 MiB per file, 20 MiB for Word. Uploads stay private in CentCom.</small>
+            </form>
+        }
+        else { <p>File storage is unavailable.</p> }
+        <h2>Files (@entries.Count)</h2>
+        @if(entries.Count==0){<p>No files are available for this selection.</p>}
+        @foreach(var f in entries)
+        {
+            <article class="rowlink">
+                <div class="grow">
+                    <a href="@(f.Origin is "files" or "scans" ? $"/trench/{f.Origin}/{customer.Operation}/{f.Id}" : $"/record-files/{f.Id}")" download data-enhance-nav="false"><strong>@f.Name</strong></a>
+                    <div>@f.Category · <a href="@($"/files/{customer.Id}/{f.Kind}/{f.Target}")">@f.Label</a> · @f.Origin</div>
+                    <small>@f.Captured.ToString("MMM d, yyyy HH:mm") UTC @(f.Size>0 ? "· "+Size(f.Size) : "")</small>
+                </div>
+                @if(f.Origin=="upload")
+                {
+                    @if(confirm==f.Id)
+                    {
+                        <button class="btn btn-sm btn-outline-danger" @onclick="()=>Archive(f.Id)">Confirm archive</button>
+                        <button class="btn btn-sm btn-link" @onclick="()=>confirm=null">Cancel</button>
+                    }
+                    else { <button class="btn btn-sm btn-link" @onclick="()=>confirm=f.Id">Archive</button> }
+                }
+            </article>
+        }
+        <small>Archiving hides an upload and retains its original. Manage imported files in the original workspace.</small>
+    }
+</section>
+@code {
+    [Parameter] public long CustomerId {get;set;}
+    [Parameter] public long TargetId {get;set;}
+    [Parameter] public string? Kind {get;set;}
+    [SupplyParameterFromQuery(Name="result")] public string? Result {get;set;}
+    IReadOnlyList<LocalOperation> operations=[];
+    List<FileCustomer> customers=[];
+    List<FileTarget> targets=[];
+    List<FileEntry> entries=[];
+    FileCustomer? customer;
+    FileTarget? selected;
+    string term="";
+    string? message;
+    int operation;
+    Guid? confirm;
+    bool receipts;
+    int revision;
+    static string Size(long bytes)=>bytes<1048576 ? $"{Math.Ceiling(bytes/1024d)} KiB" : $"{bytes/1048576d:0.0} MiB";
+    static string PathFor(FileTarget t)=>$"/files/{t.Customer}/{t.Kind}/{t.Target}";
+    void Change(ChangeEventArgs e)
+    {
+        if(targets.Any(t=>PathFor(t)==e.Value?.ToString())) Navigation.NavigateTo(e.Value!.ToString()!);
+    }
+    protected override async Task OnParametersSetAsync()
+    {
+        var current=++revision;
+        customer=null; selected=null; confirm=null; entries=[];
+        var user=(await Auth.GetAuthenticationStateAsync()).User;
+        var ops=await Access.GetAccessibleOperationsAsync(user);
+        if(current!=revision) return;
+        operations=ops;
+        if(Kind==null)
+        {
+            if(!ops.Any(o=>o.Id==operation)) operation=ops.FirstOrDefault()?.Id??0;
+            await Search();
+            return;
+        }
+        var c=await Library.Customer(user,CustomerId,default);
+        if(c==null || current!=revision) return;
+        var choices=await Library.Targets(user,c.Id,default);
+        var dest=choices.SingleOrDefault(t=>t.Kind==Kind && t.Target==TargetId);
+        if(dest==null || current!=revision) return;
+        var files=await Library.List(user,dest,default);
+        var finance=await Library.Receipts(user);
+        if(current!=revision) return;
+        receipts=finance;
+        customer=c; targets=choices; selected=dest; entries=files;
+        message=Result switch {
+            "saved"=>"File saved and verified.",
+            "invalid"=>"Check the file type, name and size. This upload was not accepted.",
+            "unavailable"=>"Storage did not confirm the upload. Refresh the list before retrying.",
+            _=>null
+        };
+    }
+    async Task Search()
+    {
+        var current=++revision;
+        customers=[];
+        var rows=await Library.Search((await Auth.GetAuthenticationStateAsync()).User,operation,term,default);
+        if(current==revision) customers=rows;
+    }
+    async Task Archive(Guid id)
+    {
+        confirm=null;
+        var current=revision;
+        var user=(await Auth.GetAuthenticationStateAsync()).User;
+        var saved=await Library.Archive(user,id,default);
+        if(current!=revision) return;
+        if(saved) entries.RemoveAll(f=>f.Id==id);
+        message=saved ? "File archived." : "Only the uploader or an administrator can archive an active upload.";
+    }
+}

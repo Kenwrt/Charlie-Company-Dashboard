@@ -1,0 +1,15 @@
+.files { max-width: 66rem; margin: 1.5rem auto; color: inherit; }
+h1 { margin: .6rem 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.25rem; margin: 1.7rem 0 .6rem; }
+.picker,.rowlink { display: flex; gap: 1rem; flex-wrap: wrap; align-items: end; }
+.picker { margin: 1rem 0; }
+label { font-size: .9rem; font-weight: 600; }
+.scope { display: block; max-width: 28rem; margin-bottom: 1rem; }
+label input,label select { margin-top: .4rem; }
+.grow { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
+.upload { border: 1px solid #8796a655; border-radius: .75rem; padding: 1.25rem; background: #7a97ad0d; }
+.rowlink { padding: .92rem .4rem; justify-content: space-between; align-items: center; border-bottom: 1px solid #8796a64d; overflow-wrap: anywhere; }
+a.rowlink { text-decoration: none; }
+a.rowlink:hover { background: #789abb18; }
+small { display: block; margin-top: .5rem; opacity: .86; }
+@media(max-width: 575px) { .picker > * { width: 100%; } .files { margin-top: .65rem; } }

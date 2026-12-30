@@ -70,6 +70,9 @@ try
         options.UseNpgsql(connectionString));
     builder.Services.AddDatabaseDeveloperPageExceptionFilter();
     builder.Services.AddSingleton<DocumentObjectStore>();
+    builder.Services.AddSingleton<RecordFileStore>();
+    builder.Services.AddScoped<RecordFileLibrary>();
+    builder.Services.AddHostedService<RecordFileImporter>();
     builder.Services.AddHttpClient<DocumentWorkingDrive>(client => client.Timeout = TimeSpan.FromSeconds(30))
         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
     builder.Services.AddHostedService<DocumentConversionWorker>();
@@ -289,6 +292,7 @@ try
     app.MapDeckPreviewEndpoints();
     app.MapEstimateMediaEndpoints();
     app.MapDocumentControlEndpoints();
+    app.MapRecordFiles();
     app.MapRazorComponents<App>()
         .AddInteractiveServerRenderMode();
 

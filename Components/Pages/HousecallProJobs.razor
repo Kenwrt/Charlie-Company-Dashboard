@@ -95,7 +95,11 @@
                     <td>@job.JobPrice.ToString("C2")</td>
                     <td>@job.TotalAmount.ToString("C2")</td>
                     <td>@job.OutstandingBalance.ToString("C2")</td>
-                    <td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.LocalOperation.Slug}/jobs/{job.ExternalId}")">Details</a></td>
+                    <td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.LocalOperation.Slug}/jobs/{job.ExternalId}")">Details</a>
+                        <AuthorizeView Roles="@RecordFileLibrary.Roles" Context="fileAccess">
+                            <a class="btn btn-sm btn-outline-secondary" href="@($"/files/{job.CustomerId}/job/{job.Id}")">Files</a>
+                        </AuthorizeView>
+                    </td>
                 </tr>
             }
             </tbody>
