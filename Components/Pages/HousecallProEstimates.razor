@@ -26,7 +26,7 @@
     @foreach (var estimate in SortedEstimates)
     {
         var textColor = EstimateAge.TextColor(estimate.EstimateDate, today);
-        var rowStyle = $"--bs-table-bg:#fff;--bs-table-color:{textColor ?? "#142033"}";
+        var rowStyle = $"--bs-table-bg:var(--tms-surface);--bs-table-color:{textColor ?? "var(--tms-bone)"}";
         var estimateDate = estimate.EstimateDate;
         <tr style="@rowStyle">
             <td>@(estimate.EstimateNumber ?? estimate.ExternalId)</td>

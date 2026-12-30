@@ -39,14 +39,18 @@ public sealed class EmailNotificationSender(
                 return;
             }
 
+            var title = message.Subject;
+            const string legacyPrefix = "Charley Company: ";
+            if (message.HtmlBody is null && title.StartsWith(legacyPrefix, StringComparison.Ordinal))
+                title = title[legacyPrefix.Length..];
+
+            var subject = CentralCommandBrand.Subject(title);
+            var html = CentralCommandBrand.Email(message.HtmlBody ?? CentralCommandBrand.Notification(title, message.Body));
+            var text = message.HtmlBody is null ? CentralCommandBrand.Text(message.Body) : message.Body;
+
             if (sharedEmailOptions.Provider.Equals("Resend", StringComparison.OrdinalIgnoreCase))
             {
-                await resend.SendAsync(
-                    recipient.EmailAddress,
-                    message.Subject,
-                    message.HtmlBody ?? $"<p>{WebUtility.HtmlEncode(message.Body).Replace(Environment.NewLine, "<br />")}</p>",
-                    message.Body,
-                    cancellationToken);
+                await resend.SendAsync(recipient.EmailAddress, subject, html, text, cancellationToken);
                 logger.LogInformation("Resend notification sent to {EmailAddress} for {EventType}.", recipient.EmailAddress, message.EventType);
                 return;
             }
@@ -63,10 +67,10 @@ public sealed class EmailNotificationSender(
             using var mailMessage = new MailMessage(
                 emailOptions.FromAddress,
                 recipient.EmailAddress,
-                message.Subject,
-                message.HtmlBody ?? message.Body)
+                subject,
+                html)
             {
-                IsBodyHtml = !string.IsNullOrWhiteSpace(message.HtmlBody)
+                IsBodyHtml = true
             };
 
             using var smtpClient = new SmtpClient(emailOptions.SmtpHost, emailOptions.SmtpPort)

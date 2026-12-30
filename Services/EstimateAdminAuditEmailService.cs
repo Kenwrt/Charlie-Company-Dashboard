@@ -84,6 +84,9 @@ public sealed class EstimateAdminAuditEmailService(
 
     private async Task SendEmailAsync(string recipient, string subject, string html, string text, CancellationToken cancellationToken)
     {
+        subject = CentralCommandBrand.Subject(subject);
+        html = CentralCommandBrand.Email(CentralCommandBrand.Panel(html));
+        text = CentralCommandBrand.Text(text);
         if (settings.Provider.Equals("Resend", StringComparison.OrdinalIgnoreCase))
         {
             await resend.SendAsync(recipient, subject, html, text, cancellationToken);
@@ -134,7 +137,7 @@ public sealed class EstimateAdminAuditEmailService(
     }
 
     private static string BuildOptionsHtml(QuoteVersion version, string estimateNumber) =>
-        $"<!doctype html><html><body><h1>Task options and accepted pricing</h1><pre style=\"white-space:pre-wrap;font-family:Arial,sans-serif\">{H(BuildOptionsText(version, estimateNumber))}</pre></body></html>";
+        $"<h1 style='color:#d2ae63'>Task options and accepted pricing</h1><pre style=\"white-space:pre-wrap;font-family:Arial,sans-serif\">{H(BuildOptionsText(version, estimateNumber))}</pre>";
 
     private static string BuildHtml(QuoteCase quote, QuoteVersion version, QuoteCostSnapshot snapshot, string estimateNumber)
     {
@@ -147,10 +150,9 @@ public sealed class EstimateAdminAuditEmailService(
         var customerTotal = pricingAfterDiscount + tax;
 
         var html = new StringBuilder();
-        html.Append("<!doctype html><html><body style=\"margin:0;background:#eef2f7;font-family:Arial,sans-serif;color:#172033\"><div style=\"max-width:1100px;margin:24px auto;background:#fff;border:1px solid #d7e0ec;border-radius:12px;overflow:hidden\">")
-            .Append("<div style=\"background:#0b2559;color:#fff;padding:26px 30px\"><div style=\"font-size:12px;text-transform:uppercase;letter-spacing:1.2px;opacity:.8\">Administrator hard copy · Charlie Company Ventures</div>")
-            .Append($"<h1 style=\"margin:8px 0 4px;font-size:26px\">Estimate #{H(estimateNumber)} Audit &amp; Costing Report</h1>")
-            .Append($"<div>{H(quote.LocalOperation.EffectiveDisplayName)} · Generated {DateTimeOffset.Now:MM/dd/yyyy h:mm tt zzz}</div></div><div style=\"padding:26px 30px\">")
+        html.Append("<div style='color:#d2ae63;letter-spacing:1px;text-transform:uppercase'>Administrator hard copy</div>")
+            .Append($"<h1 style=\"color:#d2ae63;margin:8px 0 4px;font-size:26px\">Estimate #{H(estimateNumber)} Audit &amp; Costing Report</h1>")
+            .Append($"<div>{H(quote.LocalOperation.EffectiveDisplayName)} · Generated {DateTimeOffset.Now:MM/dd/yyyy h:mm tt zzz}</div>")
             .Append(Section("1. Estimate and customer", KeyValues([
                 ("CCV estimate", $"CCV-E-{quote.Id:D6}"), ("Housecall Pro estimate", estimateNumber), ("Status", quote.Status),
                 ("Customer", quote.CustomerName ?? "Not provided"), ("Customer email", quote.CustomerEmail ?? "Not provided"),
@@ -171,7 +173,7 @@ public sealed class EstimateAdminAuditEmailService(
             .Append(Section("5. Detailed material resolution", MaterialsHtml(latestAnalyses)))
             .Append(Section("6. Assumptions, questions, warnings, and exclusions", ReviewHtml(latestAnalyses)))
             .Append(Section("7. Estimate audit history", AuditHtml(quote.AuditEvents)))
-            .Append("<p style=\"margin:24px 0 0;color:#64748b;font-size:12px\">This administrative report is an immutable email copy of the pricing and audit data available when the estimate was initially completed. Verify vendor availability and pricing before ordering.</p></div></div></body></html>");
+            .Append("<p style=\"margin:24px 0 0;color:#bdb8ae;font-size:12px\">This administrative report is an immutable email copy of the pricing and audit data available when the estimate was initially completed. Verify vendor availability and pricing before ordering.</p>");
         return html.ToString();
     }
 
@@ -229,12 +231,12 @@ public sealed class EstimateAdminAuditEmailService(
     private static string BuildText(QuoteCase quote, QuoteVersion version, QuoteCostSnapshot snapshot, string estimateNumber) =>
         $"Estimate #{estimateNumber} administrative audit and costing report\nCustomer: {quote.CustomerName}\nAddress: {quote.CustomerAddress}\nPolicy: {snapshot.CostingPolicyVersion.Name} r{snapshot.CostingPolicyVersion.RevisionNumber}\nDirect cost: {snapshot.DirectCost:C2}\nContingency: {snapshot.Contingency:C2}\nProject overhead: {snapshot.ProjectOverhead:C2}\nFully burdened cost: {snapshot.TotalCost:C2}\nTarget margin: {snapshot.TargetMarginPercent:N2}%\nPrice before discount: {snapshot.SuggestedCustomerPrice:C2}\nDiscount: {version.DiscountAmount:C2}\nTax rate: {version.TaxRate:N2}%\n\nThe HTML version of this email contains the detailed task, policy, material-resolution, review, and audit tables.";
 
-    private static string Section(string title, string body) => $"<section style=\"margin-top:24px\"><h2 style=\"margin:0 0 12px;padding-bottom:7px;border-bottom:2px solid #1d4ed8;font-size:19px\">{H(title)}</h2>{body}</section>";
-    private static string KeyValues(IEnumerable<(string Key, string Value)> items) => $"<table style=\"width:100%;border-collapse:collapse\">{string.Join("", items.Select(item => $"<tr><th style=\"width:28%;padding:7px 9px;border-bottom:1px solid #e2e8f0;text-align:left;background:#f8fafc\">{H(item.Key)}</th><td style=\"padding:7px 9px;border-bottom:1px solid #e2e8f0\">{H(item.Value)}</td></tr>"))}</table>";
+    private static string Section(string title, string body) => $"<section style=\"margin-top:24px\"><h2 style=\"margin:0 0 12px;padding-bottom:7px;border-bottom:2px solid #b8873a;font-size:19px\">{H(title)}</h2>{body}</section>";
+    private static string KeyValues(IEnumerable<(string Key, string Value)> items) => $"<table style=\"width:100%;border-collapse:collapse\">{string.Join("", items.Select(item => $"<tr><th style=\"width:28%;padding:7px 9px;border-bottom:1px solid #484338;text-align:left;background:#302919\">{H(item.Key)}</th><td style=\"padding:7px 9px;border-bottom:1px solid #484338\">{H(item.Value)}</td></tr>"))}</table>";
     private static string Table(IEnumerable<string> headers, IEnumerable<string[]> rows)
     {
-        var header = string.Join("", headers.Select(item => $"<th style=\"padding:8px;border:1px solid #dbe3ef;background:#eef3fa;text-align:left;font-size:12px\">{H(item)}</th>"));
-        var body = string.Join("", rows.Select(row => $"<tr>{string.Join("", row.Select(item => $"<td style=\"padding:8px;border:1px solid #e2e8f0;vertical-align:top;font-size:12px\">{H(item)}</td>"))}</tr>"));
+        var header = string.Join("", headers.Select(item => $"<th style=\"padding:8px;border:1px solid #484338;background:#302919;text-align:left;font-size:12px\">{H(item)}</th>"));
+        var body = string.Join("", rows.Select(row => $"<tr>{string.Join("", row.Select(item => $"<td style=\"padding:8px;border:1px solid #484338;vertical-align:top;font-size:12px\">{H(item)}</td>"))}</tr>"));
         return $"<div style=\"overflow-x:auto\"><table style=\"width:100%;border-collapse:collapse\"><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table></div>";
     }
     private static string H(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);

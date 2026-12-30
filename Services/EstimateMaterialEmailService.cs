@@ -92,7 +92,7 @@ public sealed class EstimateMaterialEmailService(
         var vendors = new List<string>();
         foreach (var group in lines.GroupBy(item => item.VendorName).OrderBy(item => item.Key))
         {
-            var subject = $"Estimate #: {estimateNumber} {group.Key} mateirals list";
+            var subject = $"Estimate #: {estimateNumber} {group.Key} materials list";
             var html = BuildHtml(quote, estimateNumber, group.Key, group.ToList());
             var text = BuildText(quote, estimateNumber, group.Key, group.ToList());
             await SendEmailAsync(recipient, subject, html, text, cancellationToken);
@@ -115,6 +115,9 @@ public sealed class EstimateMaterialEmailService(
         string text,
         CancellationToken cancellationToken)
     {
+        subject = CentralCommandBrand.Subject(subject);
+        html = CentralCommandBrand.Email(CentralCommandBrand.Panel(html));
+        text = CentralCommandBrand.Text(text);
         if (settings.Provider.Equals("Resend", StringComparison.OrdinalIgnoreCase))
         {
             await resend.SendAsync(recipient, subject, html, text, cancellationToken);
@@ -163,34 +166,24 @@ public sealed class EstimateMaterialEmailService(
 
         var total = lines.Sum(item => item.Material.ExtendedCost);
         return $$"""
-            <!doctype html>
-            <html><body style="margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#172033">
-              <div style="max-width:900px;margin:24px auto;background:#fff;border:1px solid #dbe3ef;border-radius:12px;overflow:hidden">
-                <div style="background:#0b2559;color:#fff;padding:24px 28px">
-                  <div style="font-size:12px;text-transform:uppercase;letter-spacing:1.2px;opacity:.8">Charlie Company Ventures</div>
-                  <h1 style="margin:8px 0 4px;font-size:24px">{{Html(vendorName)}} Materials List</h1>
+                  <h1 style="color:#d2ae63;margin:8px 0 4px;font-size:24px">{{Html(vendorName)}} Materials List</h1>
                   <div>Estimate #{{Html(estimateNumber)}} · {{Html(quote.LocalOperation.EffectiveDisplayName)}}</div>
-                </div>
-                <div style="padding:24px 28px">
                   <p style="margin-top:0"><strong>Customer:</strong> {{Html(quote.CustomerName ?? "Not provided")}}<br>
                   <strong>Project address:</strong> {{Html(quote.CustomerAddress ?? "Not provided")}}</p>
                   <table style="width:100%;border-collapse:collapse;font-size:14px">
-                    <thead><tr style="background:#eef3fa;text-align:left">
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">Project task</th>
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">SKU</th>
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">Material</th>
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">Quantity</th>
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">Waste</th>
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">Unit cost</th>
-                      <th style="padding:10px;border-bottom:2px solid #cbd6e5">Extended</th>
+                    <thead><tr style="background:#302919;text-align:left">
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">Project task</th>
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">SKU</th>
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">Material</th>
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">Quantity</th>
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">Waste</th>
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">Unit cost</th>
+                      <th style="padding:10px;border-bottom:2px solid #b8873a">Extended</th>
                     </tr></thead>
                     <tbody>{{rows}}</tbody>
                     <tfoot><tr><td colspan="6" style="padding:12px 10px;text-align:right;font-weight:bold">Vendor material subtotal</td><td style="padding:12px 10px;font-weight:bold">{{total:C2}}</td></tr></tfoot>
                   </table>
-                  <p style="margin-bottom:0;margin-top:20px;color:#5e6b82;font-size:12px">Generated when the estimate was saved. Verify quantities, availability, and current vendor pricing before ordering.</p>
-                </div>
-              </div>
-            </body></html>
+                  <p style="margin-bottom:0;margin-top:20px;color:#bdb8ae;font-size:12px">Generated when the estimate was saved. Verify quantities, availability, and current vendor pricing before ordering.</p>
             """;
     }
 
@@ -241,7 +234,7 @@ public sealed class EstimateMaterialEmailService(
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
-    private static string Cell(string value) => $"<td style=\"padding:10px;border-bottom:1px solid #e3e8f0;vertical-align:top\">{Html(value)}</td>";
+    private static string Cell(string value) => $"<td style=\"padding:10px;border-bottom:1px solid #484338;vertical-align:top\">{Html(value)}</td>";
     private static string Html(string value) => WebUtility.HtmlEncode(value);
 
     private sealed record MaterialEmailLine(QuoteProjectTask Task, QuoteTaskAnalysisMaterial Material, string VendorName);

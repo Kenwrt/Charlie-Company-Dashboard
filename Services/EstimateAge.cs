@@ -13,9 +13,9 @@ internal static class EstimateAge
         return days switch
         {
             < 0 => null,
-            <= 15 => "#146c43",
-            <= 30 => "#8a6500",
-            _ => "#b02a37"
+            <= 15 => "#8ed9a5",
+            <= 30 => "#f9c228",
+            _ => "#ff9991"
         };
     }
 }

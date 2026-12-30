@@ -40,6 +40,8 @@ public static class ScheduledReportFormatter
     public static string ToPlainText(ScheduledReportDocument document)
     {
         var output = new StringBuilder()
+            .AppendLine(CentralCommandBrand.TextHeading)
+            .AppendLine()
             .AppendLine(document.ReportName)
             .AppendLine(document.ReportDate)
             .AppendLine(document.Description)
@@ -56,33 +58,30 @@ public static class ScheduledReportFormatter
     public static string ToHtml(ScheduledReportDocument document)
     {
         static string Encode(string value) => WebUtility.HtmlEncode(value);
-        var html = new StringBuilder("<!doctype html><html><body style=\"margin:0;background:#f4f7fb;font-family:Arial,Helvetica,sans-serif;color:#142033\">")
-            .Append("<div style=\"max-width:960px;margin:0 auto;padding:28px 16px\">")
-            .Append("<div style=\"background:#081f4d;color:#fff;padding:22px 26px;border-radius:10px 10px 0 0\">")
-            .Append("<div style=\"font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.8\">Charlie Company Ventures</div>")
-            .Append($"<h1 style=\"margin:7px 0 4px;font-size:26px\">{Encode(document.ReportName)}</h1>")
-            .Append($"<div style=\"font-size:14px;opacity:.9\">{Encode(document.ReportDate)}</div></div>")
-            .Append("<div style=\"background:#fff;border:1px solid #d9e2ef;border-top:0;padding:24px 26px;border-radius:0 0 10px 10px\">")
-            .Append($"<p style=\"margin:0 0 18px;color:#52627a\">{Encode(document.Description)}</p>")
+        var html = new StringBuilder()
+            .Append($"<h1 style=\"margin:7px 0 4px;font-size:26px;color:#d2ae63\">{Encode(document.ReportName)}</h1>")
+            .Append($"<div style=\"font-size:14px;opacity:.9\">{Encode(document.ReportDate)}</div>")
+            .Append($"<p style=\"margin:0 0 18px;color:#f2efe8\">{Encode(document.Description)}</p>")
             .Append("<div style=\"overflow-x:auto\"><table style=\"width:100%;border-collapse:collapse;font-size:14px\"><thead><tr>");
         foreach (var column in document.Columns)
         {
-            html.Append($"<th style=\"padding:11px 12px;background:#eef3f9;border-bottom:2px solid #b8c7da;text-align:{(column.AlignRight ? "right" : "left")};font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#30435d\">{Encode(column.Heading)}</th>");
+            html.Append($"<th style=\"padding:11px 12px;background:#0f0f0e;border-bottom:2px solid #b8873a;text-align:{(column.AlignRight ? "right" : "left")};font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#d2ae63\">{Encode(column.Heading)}</th>");
         }
         html.Append("</tr></thead><tbody>");
         foreach (var row in document.Rows)
         {
             var cellColor = document.EstimateAgeAsOf is { } asOf
-                ? $";background-color:#fff;color:{EstimateAge.TextColor(row.EstimateDate, asOf) ?? "#142033"}"
+                ? $";color:{EstimateAge.TextColor(row.EstimateDate, asOf) ?? "#f2efe8"}"
                 : "";
-            html.Append(row.IsTotal ? "<tr style=\"background:#eef7f1;font-weight:700\">" : "<tr>");
+            html.Append(row.IsTotal ? "<tr style=\"background:#352b1b;font-weight:700\">" : "<tr>");
             for (var index = 0; index < document.Columns.Count; index++)
             {
                 var cell = index < row.Cells.Count ? row.Cells[index] : string.Empty;
-                html.Append($"<td style=\"padding:11px 12px;border-bottom:1px solid #dfe6ef;vertical-align:top;text-align:{(document.Columns[index].AlignRight ? "right" : "left")}{cellColor}\">{Encode(cell)}</td>");
+                html.Append($"<td style=\"padding:11px 12px;border-bottom:1px solid #484338;vertical-align:top;text-align:{(document.Columns[index].AlignRight ? "right" : "left")}{cellColor}\">{Encode(cell)}</td>");
             }
             html.Append("</tr>");
         }
-        return html.Append("</tbody></table></div><p style=\"margin:20px 0 0;color:#758399;font-size:12px\">Generated securely by Charlie Company Ventures. Values reflect synchronized records available when the report was created.</p></div></div></body></html>").ToString();
+        html.Append("</tbody></table></div><p style=\"margin:20px 0 0;color:#bdb8ae;font-size:12px\">Generated securely by Charlie Company Ventures. Values reflect synchronized records available when the report was created.</p>");
+        return CentralCommandBrand.Panel(html.ToString());
     }
 }

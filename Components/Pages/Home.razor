@@ -16,7 +16,7 @@
 
 <PageTitle>@(IsEntityView ? $"{currentSnapshot.EntityName} | Central Command" : "Central Command")</PageTitle>
 
-<section class="dashboard-shell central-command" data-bs-theme="dark">
+<section class="dashboard-shell central-command">
     <div class="dashboard-header">
         <div>
             <p class="eyebrow">@(IsEntityView ? "Central Command / Local service entity" : isAdministrator ? "Venture group" : isOperationsManager ? "Operations manager" : "Local operator")</p>

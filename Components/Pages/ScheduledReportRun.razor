@@ -7,12 +7,12 @@
 @using Microsoft.EntityFrameworkCore
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 
-<PageTitle>Charlie Company Report</PageTitle>
+<PageTitle>Central Command Report</PageTitle>
 <section class="dashboard-shell">
     @if (run is null)
     {
         <div class="alert alert-warning" role="alert">This report link is invalid or has expired. Request a new report link from a Charlie Company administrator.</div>
-        <a class="btn btn-primary" href="Account/Login">Log in to Charlie Company</a>
+        <a class="btn btn-primary" href="Account/Login">Log in to Central Command</a>
     }
     else
     {
@@ -24,12 +24,12 @@
             }
             else
             {
-                <div class="p-4" style="white-space:pre-wrap">@run.Body</div>
+                <div class="p-4"><p class="eyebrow">Central Command</p><div style="white-space:pre-wrap">@run.Body</div></div>
             }
         </article>
         <div class="card p-4 mt-3">
             <h2 class="h5">Ready to take action?</h2>
-            <p>Log in to Charlie Company to review the current records and begin resolving the items in this report.</p>
+            <p>Log in to Central Command to review the current records and begin resolving the items in this report.</p>
             <a class="btn btn-primary align-self-start" href="@LoginUrl">@LoginLabel</a>
         </div>
         <p class="text-muted mt-3"><small>This private report link expires automatically. Do not forward it.</small></p>
@@ -49,7 +49,7 @@
             return $"Account/Login?returnUrl={Uri.EscapeDataString(destination)}";
         }
     }
-    private string LoginLabel => run?.ReportType is "expired-estimates" or "estimate-follow-up" ? "Log in to review estimates" : "Log in to Charlie Company";
+    private string LoginLabel => run?.ReportType is "expired-estimates" or "estimate-follow-up" ? "Log in to review estimates" : "Log in to Central Command";
 
     protected override async Task OnParametersSetAsync()
     {

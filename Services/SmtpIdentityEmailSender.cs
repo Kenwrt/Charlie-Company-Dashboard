@@ -14,16 +14,18 @@ public sealed class SmtpIdentityEmailSender(
     private readonly EmailOptions settings = options.Value;
 
     public Task SendConfirmationLinkAsync(ApplicationUser user, string email, string confirmationLink) =>
-        SendAsync(email, "Confirm your Charlie Ventures account", $"Confirm your account by <a href=\"{confirmationLink}\">clicking here</a>.");
+        SendAsync(email, "Confirm your account", $"Confirm your account by <a style='color:#f9c228' href=\"{confirmationLink}\">clicking here</a>.");
 
     public Task SendPasswordResetLinkAsync(ApplicationUser user, string email, string resetLink) =>
-        SendAsync(email, "Reset your Charlie Ventures password", $"Set or reset your password by <a href=\"{resetLink}\">clicking here</a>. This link is intended only for you.");
+        SendAsync(email, "Reset your password", $"Set or reset your password by <a style='color:#f9c228' href=\"{resetLink}\">clicking here</a>. This link is intended only for you.");
 
     public Task SendPasswordResetCodeAsync(ApplicationUser user, string email, string resetCode) =>
-        SendAsync(email, "Charlie Ventures password reset code", $"Your password reset code is: <strong>{WebUtility.HtmlEncode(resetCode)}</strong>");
+        SendAsync(email, "Password reset code", $"Your password reset code is: <strong>{WebUtility.HtmlEncode(resetCode)}</strong>");
 
     private async Task SendAsync(string recipient, string subject, string htmlBody)
     {
+        subject = CentralCommandBrand.Subject(subject);
+        htmlBody = CentralCommandBrand.Email(CentralCommandBrand.Panel(htmlBody));
         if (settings.Provider.Equals("Resend", StringComparison.OrdinalIgnoreCase))
         {
             await resend.SendAsync(recipient, subject, htmlBody);

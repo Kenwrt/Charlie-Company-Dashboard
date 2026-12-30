@@ -29,7 +29,7 @@ public static class ObservabilityEndpoints
             var events = await query.OrderBy(x => x.Timestamp).Take(5000).ToListAsync(ct);
             var csv = new StringBuilder("Timestamp,Severity,Environment,Machine,Service,Module,OperationId,CorrelationId,QuoteId,JobNumber,Step,Status,DurationMs,Message,ErrorCode\r\n");
             foreach (var item in events) csv.AppendLine(string.Join(',', new[] { item.Timestamp.ToString("O"), item.Severity, item.Environment, item.Machine, item.Service, item.Module, item.LocalOperationId?.ToString(), item.CorrelationId, item.QuoteCaseId?.ToString(), item.JobNumber, item.Step, item.Status, item.DurationMilliseconds?.ToString(), item.Message, item.ErrorCode }.Select(Csv)));
-            return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv", $"ccv-operational-events-{DateTime.UtcNow:yyyyMMddHHmmss}.csv");
+            return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv", $"central-command-operational-events-{DateTime.UtcNow:yyyyMMddHHmmss}.csv");
         }).RequireAuthorization(policy => policy.RequireRole(ApplicationRoles.Administrator));
         return endpoints;
     }

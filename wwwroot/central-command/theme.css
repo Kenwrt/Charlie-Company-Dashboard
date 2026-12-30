@@ -23,6 +23,16 @@
 }
 
 :root {
+    --tms-divider: #544f44;
+    --tms-selected: #352b1b;
+    --tms-critical: #402426;
+    --tms-caution: #372d19;
+    --tms-positive: #183528;
+    --tms-success-text: #8ed9a5;
+    --tms-danger-text: #ff9991;
+    --tms-danger-line: #984b45;
+    --tms-success-line: #42845a;
+    --tms-focus: rgba(249, 194, 40, 0.45);
     --tms-black: #0f0f0e;
     --tms-surface: #1a1a18;
     --tms-line: #2e2c28;
@@ -39,10 +49,183 @@
     font-family: Inter, system-ui, sans-serif;
 }
 
-/* Keep the dark canvas local to the overview and entity dashboards. */
-main:has(.central-command) {
+/* All routed content, including account, management and setup pages. */
+html[data-bs-theme="dark"] {
+    --bs-body-bg: var(--tms-black);
+    --bs-body-color: var(--tms-bone);
+    --bs-body-color-rgb: 242, 239, 232;
+    --bs-secondary-color: var(--tms-muted);
+    --bs-secondary-bg: #25241f;
+    --bs-tertiary-bg: var(--tms-surface);
+    --bs-emphasis-color: var(--tms-bone);
+    --bs-border-color: #504c43;
+    --bs-border-color-translucent: #39362f;
+    --bs-link-color: var(--tms-action);
+    --bs-link-color-rgb: 249, 194, 40;
+    --bs-link-hover-color: var(--tms-bone);
+    --bs-link-hover-color-rgb: 242, 239, 232;
+    --bs-primary: var(--tms-action);
+    --bs-primary-rgb: 249, 194, 40;
+    --bs-danger-rgb: 255, 153, 145;
+    --bs-success-rgb: 142, 217, 165;
+    --bs-focus-ring-color: rgba(249, 194, 40, .35);
+    accent-color: var(--tms-action);
+}
+
+main {
     background: var(--tms-black);
     min-height: 100vh;
+}
+
+.content { min-width: 0; }
+.content .dashboard-header { flex-wrap: wrap; }
+.content .dashboard-header > * { min-width: 0; max-width: 100%; }
+.content :is(h1, h2, h3, legend) { overflow-wrap: anywhere; }
+.content h1, .content .dashboard-header h1 {
+    font: 400 clamp(2rem, 3.5vw, 3.25rem)/1.1 var(--tms-display);
+    text-transform: uppercase;
+    color: var(--tms-bone);
+}
+.content :is(h2, h3, h4, legend, .card-header) {
+    font-family: Oswald, "Arial Narrow", sans-serif;
+    font-weight: 600;
+}
+.content .eyebrow {
+    font: 600 .75rem/1.5 var(--tms-mono);
+    letter-spacing: .16em;
+    color: var(--tms-gold);
+}
+.content :is(.card, .modal-content, .list-group, .accordion, .dropdown-menu) {
+    --bs-card-bg: var(--tms-surface);
+    --bs-modal-bg: var(--tms-surface);
+    --bs-list-group-bg: var(--tms-surface);
+    --bs-accordion-bg: var(--tms-surface);
+    --bs-accordion-active-bg: #352b1b;
+    --bs-accordion-active-color: var(--tms-gold);
+    --bs-dropdown-bg: var(--tms-surface);
+}
+.content :is(.card-header, .card-footer, .input-group-text) {
+    background: #24231f;
+    color: var(--tms-gold);
+}
+.content .empty-state {
+    border-color: #64553a;
+    border-radius: .25rem;
+}
+.content .alert-info, .content .alert-light, .content .alert-secondary {
+    --bs-alert-bg: #292418;
+    --bs-alert-color: var(--tms-bone);
+    --bs-alert-border-color: #665331;
+    --bs-alert-link-color: var(--tms-action);
+    border-left: 3px solid var(--tms-brass);
+}
+.content :is(.alert-warning, .alert-danger, .alert-success) {
+    border-left-width: 3px;
+}
+.content .table {
+    --bs-table-color: var(--tms-bone);
+    --bs-table-bg: var(--tms-surface);
+    --bs-table-border-color: #39362f;
+    --bs-table-striped-bg: #22211d;
+    --bs-table-hover-bg: #302919;
+    font-variant-numeric: tabular-nums;
+}
+.content .table thead {
+    --bs-table-color: var(--tms-gold);
+    --bs-table-bg: #22211d;
+    border-bottom: 2px solid var(--tms-brass);
+}
+.content :is(.table-light, .table-secondary, .table-info, .table-warning) {
+    --bs-table-bg: #382f1d;
+    --bs-table-color: var(--tms-bone);
+    --bs-table-hover-bg: #473920;
+    --bs-table-hover-color: var(--tms-bone);
+    --bs-table-striped-color: var(--tms-bone);
+    --bs-table-striped-bg: #302818;
+}
+.content :is(.text-bg-primary, .text-bg-light, .bg-light) {
+    color: var(--tms-black) !important;
+    background-color: var(--tms-gold) !important;
+}
+.content :is(.text-bg-danger, .bg-danger) { background-color: #a33733 !important; }
+.content :is(.text-bg-success, .bg-success) { background-color: #226444 !important; }
+
+.content :is(.form-control, .form-select, .form-check-input) {
+    background-color: #21211e;
+    border-color: #696457;
+    color: var(--tms-bone);
+}
+.content :is(.form-control, .form-select):disabled {
+    background-color: var(--tms-surface);
+    color: var(--tms-muted);
+}
+.content :is(.form-control, .form-select, .form-check-input):focus {
+    border-color: var(--tms-gold);
+    box-shadow: 0 0 0 .2rem var(--bs-focus-ring-color);
+}
+.content .form-check-input:checked {
+    background-color: #926322;
+    border-color: var(--tms-gold);
+}
+.content :is(.btn-primary, .btn-outline-primary) {
+    --bs-btn-color: var(--tms-black);
+    --bs-btn-bg: var(--tms-action);
+    --bs-btn-border-color: var(--tms-action);
+    --bs-btn-hover-color: var(--tms-black);
+    --bs-btn-hover-bg: #ffda73;
+    --bs-btn-hover-border-color: #ffda73;
+    --bs-btn-active-bg: var(--tms-gold);
+    --bs-btn-active-color: var(--tms-black);
+    --bs-btn-active-border-color: var(--tms-gold);
+    --bs-btn-disabled-bg: var(--tms-gold);
+    --bs-btn-disabled-color: var(--tms-black);
+    --bs-btn-disabled-border-color: var(--tms-gold);
+    --bs-btn-focus-shadow-rgb: 249, 194, 40;
+    font-weight: 600;
+}
+.content .btn-outline-primary {
+    --bs-btn-color: var(--tms-action);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--tms-brass);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-color: var(--tms-gold);
+}
+.content .btn-outline-secondary { --bs-btn-color: var(--tms-bone); }
+.content .btn-outline-danger { --bs-btn-color: #ff9991; }
+.content .btn-outline-success { --bs-btn-color: #8ed9a5; }
+.content .btn-link { --bs-btn-color: var(--tms-action); }
+.content :is(.nav-pills, .pagination, .list-group) {
+    --bs-nav-pills-link-active-bg: #382f1d;
+    --bs-nav-pills-link-active-color: var(--tms-action);
+    --bs-pagination-active-bg: #382f1d;
+    --bs-pagination-active-border-color: var(--tms-brass);
+    --bs-list-group-active-bg: #382f1d;
+    --bs-list-group-active-border-color: var(--tms-brass);
+}
+.content :focus-visible, .sidebar :focus-visible {
+    outline: 2px solid var(--tms-action);
+    outline-offset: 2px;
+}
+@media print {
+    .page > .sidebar, main > .top-row { display: none; }
+    .page, .page main { display: block; width: 100%; min-height: 0; }
+    .content::before {
+        content: "Central Command / Charlie Company Ventures";
+        display: block;
+        font: 600 15pt Oswald, sans-serif;
+        text-transform: uppercase;
+        border-bottom: 2pt solid var(--tms-brass);
+        margin-bottom: 1rem;
+    }
+    .content, .content *, .page main {
+        color: black !important;
+        background-color: white !important;
+        box-shadow: none !important;
+    }
+    .content :is(.table-responsive, .finance-table-wrap, .forecast-jobs-scroll) {
+        overflow: visible;
+        max-height: none;
+    }
 }
 
 .central-command {
@@ -75,7 +258,7 @@ main:has(.central-command) {
     color: var(--tms-gold);
 }
 
-.central-command .dashboard-header h1 {
+.content .central-command .dashboard-header h1 {
     font: 400 clamp(2.25rem, 5.2vw, 5rem)/1.02 var(--tms-display);
     text-transform: uppercase;
     overflow-wrap: anywhere;
