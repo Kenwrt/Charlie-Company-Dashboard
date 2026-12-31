@@ -99,6 +99,7 @@
                         <AuthorizeView Roles="@RecordFileLibrary.Roles" Context="fileAccess">
                             <a class="btn btn-sm btn-outline-secondary" href="@($"/files/{job.CustomerId}/job/{job.Id}")">Files</a>
                             <a class="btn btn-sm btn-outline-secondary" href="@($"/crew/job/{job.Id}")">Crew</a>
+                            <a class="btn btn-sm btn-outline-secondary" href="@($"/job-time/job/{job.Id}")">Time</a>
                         </AuthorizeView>
                     </td>
                 </tr>

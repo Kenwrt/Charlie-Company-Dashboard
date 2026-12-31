@@ -1,0 +1,62 @@
+@page "/workforce/{Id:long}/time"
+@attribute [Authorize(Roles=ApplicationRoles.Administrator)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject AuthenticationStateProvider Auth
+@inject WorkforceService Staff
+@inject JobTimeService Service
+<PageTitle>Monthly attendance</PageTitle>
+<div class="container py-4">
+    <a href="@($"/workforce/{Id}")">← Worker details</a>
+    @if(person is {} w)
+    {
+        <h1 class="mt-3">@w.Name · Monthly attendance</h1>
+        <div class="d-flex flex-wrap gap-3 align-items-center my-3">
+            <button disabled="@busy" class="btn btn-outline-primary" @onclick="()=>Load(-1)">Previous month</button>
+            <strong>@month.ToString("MMMM yyyy")</strong>
+            <button disabled="@busy" class="btn btn-outline-primary" @onclick="()=>Load(1)">Next month</button>
+        </div>
+        <p>@Hours(days.Sum(x=>x.Minutes)) worked · @Hours(days.Sum(x=>x.Approved)) approved · @days.Sum(x=>x.Pending) shifts open or pending · @days.Sum(x=>x.Cost).ToString("C2") approved labor</p>
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead><tr><th>Date</th><th>Job</th><th>Attendance</th><th>Worked</th><th>Approved</th><th>Approved cost</th></tr></thead>
+                <tbody>
+                    @foreach(var d in days)
+                    {
+                        <tr><td>@d.Day.ToString("ddd, MMM d")</td>
+                            <td><a href="@($"/job-time/{d.Kind}/{d.Target}")">@d.Label</a></td>
+                            <td>@d.Attendance @(d.Pending>0?"· Pending":"")</td>
+                            <td>@Hours(d.Minutes)</td><td>@Hours(d.Approved)</td><td>@d.Cost.ToString("C2")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if(days.Count==0){<p>No time or attendance recorded this month.</p>}
+    }
+    else if(!busy){<p>Attendance unavailable.</p>}
+</div>
+@code {
+    [Parameter] public long Id {get;set;}
+    private Worker? person;
+    private List<WorkerDay> days=[];
+    private DateOnly month;
+    private bool busy;
+    private static string Hours(long minutes)=>$"{minutes/60}h {minutes%60:00}m";
+    protected override Task OnParametersSetAsync(){person=null;return Load(0);}
+    private async Task Load(int offset)
+    {
+        var id=Id;
+        busy=true;
+        try
+        {
+            var user=(await Auth.GetAuthenticationStateAsync()).User;
+            var worker=await Staff.Require(user,id);
+            var op=(await Staff.Operations(user)).Single(o=>o.Id==worker.Operation);
+            var next=offset==0?JobTimeService.Day(DateTimeOffset.UtcNow,TimeZoneInfo.FindSystemTimeZoneById(op.TimeZone)):month.AddMonths(offset);
+            var result=await Service.Month(user,id,next);
+            if(Id==id){person=worker;days=result;month=next;}
+        }
+        catch(Exception){person=null;}
+        finally{busy=false;}
+    }
+}

@@ -51,6 +51,7 @@
             Signed @job.Accepted.ToString("MMM d, yyyy HH:mm") UTC.</p>
         <nav class="d-flex flex-wrap gap-3 mb-4">
             <a href="@($"/crew/work/{job.Id}")">Crew and assignments</a>
+            <a href="@($"/job-time/work/{job.Id}")">Time and job costs</a>
             <a href="@($"/files/{job.Customer}/customer/{job.Customer}")">Customer file history</a>
             <a href="@($"/estimates/{job.Quote}")">Estimate workspace</a>
             <a href="@($"/record-files/{job.Original}")" download data-enhance-nav="false">Original PDF</a>

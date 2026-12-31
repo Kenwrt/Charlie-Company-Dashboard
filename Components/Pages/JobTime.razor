@@ -1,0 +1,217 @@
+@page "/job-time/{Kind}/{Id:long}"
+@attribute [Authorize(Roles=RecordFileLibrary.Roles)]
+@using CharleyCompany.Dashboard.Web.Services
+@using System.Security.Claims
+@inject JobTimeService Service
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Time and attendance</PageTitle>
+<div class="container py-4">
+    <a href="@($"/crew/{Kind}/{Id}")">← Manage crew</a>
+    @if(message!=null){<p role="status" class="alert alert-info mt-3">@message</p>}
+    @if(sheet is {} s)
+    {
+        var dayRows=s.Live.Where(t=>t.Day==day).ToList();
+        var roster=s.Crew.Members.Where(m=>JobTimeService.Day(m.Assigned,s.Zone)<=day &&
+            (!m.Ended.HasValue || JobTimeService.Day(m.Ended.Value,s.Zone)>=day)).ToList();
+        <h1 class="mt-3">@s.Crew.Job.Label · Time and attendance</h1>
+        <p>@s.Zone.Id · Times are recorded to the minute. Refresh to see other crew updates.</p>
+        <fieldset disabled="@busy">
+            <div class="d-flex flex-wrap align-items-end gap-3 mb-3">
+                <label>Work date<input class="form-control" type="date" max="@Iso(s.Today)" @bind="day" @bind:after="Clear" /></label>
+                <button class="btn btn-outline-primary" @onclick="()=>Run(null)">Refresh</button>
+                <a href="#history">All time entries</a>
+                @if(s.Admin){<a href="#costs">Actual job costs</a>}
+            </div>
+            @foreach(var open in s.Rows.Where(t=>t.Open))
+            {
+                <div class="card card-body mb-3">
+                    <strong>@open.Name · Clocked in @Stamp(open.Start,open.Zone)</strong>
+                    <button class="btn btn-outline-primary align-self-start" @onclick="()=>closing=open.Id">Clock out</button>
+                    @if(closing==open.Id)
+                    {
+                        <label>Unpaid minutes on start date<input class="form-control" type="number" min="0" @bind="breakOut" /></label>
+                        <button class="btn btn-primary" @onclick="()=>Run(u=>Service.ClockOut(u,Kind,Id,open.Id,breakOut))">Confirm clock out</button>
+                    }
+                </div>
+            }
+            <div class="card card-body mb-4">
+                <h2 class="h5">Daily attendance · @Hours(dayRows.Sum(t=>t.Minutes??0)) worked</h2>
+                @if(roster.Count==0){<p>No assignments for this date. Check the crew and work date.</p>}
+                @foreach(var m in roster)
+                {
+                    var entries=dayRows.Where(t=>t.Assignment==m.Id).ToList();
+                    var status=entries.Any(t=>t.Open)?"On clock":entries.FirstOrDefault()?.Attendance??"Unrecorded";
+                    <div class="d-flex flex-wrap justify-content-between align-items-center border-top gap-2 py-2">
+                        <span><strong>@m.Name · #@m.Worker</strong> · @m.Duty<br />@status · @Hours(entries.Sum(t=>t.Minutes??0))</span>
+                        <div class="d-flex flex-wrap gap-2">
+                            @if(status is "Unrecorded" or "Present")
+                            {
+                                @if(day==s.Today && m.Ended==null && !s.Rows.Any(t=>t.Open && t.Worker==m.Worker))
+                                {
+                                    <button class="btn btn-primary" @onclick='()=>Record(m.Id,"Clock")'>Clock in</button>
+                                }
+                                <button class="btn btn-outline-primary" @onclick="()=>Edit(m.Id)">Enter shift</button>
+                            }
+                            @if(status=="Unrecorded")
+                            {
+                                <button class="btn btn-outline-secondary" @onclick='()=>Record(m.Id,"Absent")'>Absent</button>
+                                <button class="btn btn-outline-secondary" @onclick='()=>Record(m.Id,"Excused")'>Excused</button>
+                            }
+                        </div>
+                    </div>
+                    @if(edit==m.Id)
+                    {
+                        <div class="row g-2 align-items-end mb-3">
+                            <label class="col-sm">Start<input type="time" class="form-control" @bind="start" /></label>
+                            <label class="col-sm">Finish<input type="time" class="form-control" @bind="finish" /></label>
+                            <label class="col-sm">Unpaid minutes<input type="number" min="0" class="form-control" @bind="unpaid" /></label>
+                            <div class="col-sm-auto"><button class="btn btn-primary" @onclick='()=>Record(m.Id,"Present")'>Save shift</button></div>
+                            <small>Split overnight entries at midnight. A finish of 00:00 ends the selected day.</small>
+                        </div>
+                    }
+                }
+            </div>
+            @if(s.Admin)
+            {
+                <h2 id="costs" class="h4">Actual job costs · All dates</h2>
+                <p><a href="@($"/files/{s.Crew.Job.Customer}/{Kind}/{Id}")">Job receipts and files</a>
+                    @if(Kind=="job"){<a class="ms-3" href="/admin/job-materials">Review supplier materials</a>}
+                </p>
+                <div class="row g-2 mb-3">
+                    <div class="col-sm"><div class="card card-body">@(Kind=="work"?"Revised contract":"Imported job price")<strong>@Usd(s.Value)</strong></div></div>
+                    <div class="col-sm"><div class="card card-body">Approved labor<strong>@Usd(s.Labor)</strong></div></div>
+                    <div class="col-sm"><div class="card card-body">Other direct costs<strong>@Usd(s.Direct)</strong></div></div>
+                    <div class="col-sm"><div class="card card-body">Recorded costs<strong>@Usd(s.Total)</strong></div></div>
+                    <div class="col-sm"><div class="card card-body">Price less costs<strong>@Usd(s.Value-s.Total)</strong></div></div>
+                </div>
+                <p class="@(s.Pending>0?"alert alert-warning":"text-muted")">@s.Pending open or unapproved shifts excluded. Totals cover this job record only. Supplier projections, payroll and accounts payable are separate.</p>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead><tr><th>Worker</th><th>Type</th><th>Worked</th><th>Approved</th><th>Labor cost</th></tr></thead>
+                        <tbody>
+                        @foreach(var g in s.Live.Where(t=>t.Start!=null).GroupBy(t=>new {t.Worker,t.Name,t.Kind}))
+                        {
+                            <tr><td><a href="@($"/workforce/{g.Key.Worker}/rates")">@g.Key.Name · Rates</a> · <a href="@($"/workforce/{g.Key.Worker}/time")">All jobs</a></td><td>@g.Key.Kind</td>
+                                <td>@Hours(g.Sum(x=>x.Minutes??0))</td><td>@Hours(g.Where(x=>x.Approved).Sum(x=>x.Minutes??0))</td><td>@Usd(g.Sum(x=>x.Cost??0))</td></tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+                <details class="card card-body mb-3" open="@(s.Expenses.Count>0)">
+                    <summary>Materials and other direct costs</summary>
+                    <p>Enter actual amounts for @Iso(day). Use a unique receipt or allocation reference and negative amounts for credits. Do not enter labor twice.</p>
+                    <div class="row g-2 align-items-end mb-2">
+                        <label class="col-sm">Category<select class="form-select" @bind="category">@foreach(var item in JobTimeService.Categories){<option>@item</option>}</select></label>
+                        <label class="col-sm">Reference<input class="form-control" maxlength="120" @bind="reference" /></label>
+                        <label class="col-sm">USD<input class="form-control" type="number" step="0.01" @bind="amount" /></label>
+                        <div class="col-sm-auto"><button class="btn btn-primary" @onclick="()=>Run(u=>Service.Expense(u,Kind,Id,day,category,reference,amount??0))">Record cost</button></div>
+                    </div>
+                    @foreach(var cost in s.Expenses)
+                    {
+                        <div class="border-top py-2">@Iso(cost.Day) · @cost.Category · @cost.Reference · @Usd(cost.Amount)
+                            @if(cost.Void){<span>Voided · @cost.Reason</span>}
+                            else {<button class="btn btn-link" @onclick="()=>Correct(cost.Id,true,false)">Void</button>}
+                        </div>
+                    }
+                </details>
+            }
+            @if(correction!=null)
+            {
+                <div class="card card-body border-danger mb-3">
+                    <label>Reason for voiding @(expense?"cost":"time entry") #@correction<input class="form-control" @bind="reason" maxlength="240" /></label>
+                    <p>History is retained. Record a replacement separately if needed.</p>
+                    <button class="btn btn-danger" @onclick="()=>Run(u=>Service.Void(u,Kind,Id,correction.Value,expense,reason,approved))">Confirm void</button>
+                    <button class="btn btn-link" @onclick="Clear">Cancel</button>
+                </div>
+            }
+            <h2 id="history" class="h4">Time entries · All dates</h2>
+            @if(s.Rows.Count==0){<p>No attendance recorded.</p>}
+            @foreach(var group in s.Rows.GroupBy(t=>t.Day))
+            {
+                <h3 class="h6 mt-4">@Iso(group.Key) · @Hours(group.Where(x=>!x.Void).Sum(x=>x.Minutes??0))</h3>
+                @foreach(var r in group)
+                {
+                    <div class="border-top py-2">
+                        <strong>#@r.Id · @r.Name</strong> · @r.Attendance
+                        @if(r.Start!=null)
+                        {
+                            <span> · @Stamp(r.Start,r.Zone) to @Stamp(r.Finish,r.Zone) · @r.Break min unpaid · @Hours(r.Minutes??0)</span>
+                        }
+                        @if(r.Void){<span> · Voided @if(s.Admin){<span> · @r.Reason</span>}</span>}
+                        else
+                        {
+                            @if(r.Approved){<span> · Approved @if(s.Admin){<span> · @Usd(r.Cost) @(r.RateId==null?"flat":$"at {Usd(r.Hourly)}/hr")</span>}</span>}
+                            @if(s.Admin)
+                            {
+                                @if(!r.Approved && r.Finish!=null)
+                                {
+                                    @if(r.RateId!=null)
+                                    {
+                                        <button class="btn btn-sm btn-outline-primary" @onclick="()=>Run(u=>Service.Approve(u,Kind,Id,r.Id,r.RateId))">Approve @Usd(r.Estimate) at @Usd(r.Hourly)/hr</button>
+                                    }
+                                    else {<a href="@($"/workforce/{r.Worker}/rates")">Set hourly cost</a>}
+                                    @if(r.Kind=="Contractor")
+                                    {
+                                        <button class="btn btn-sm btn-link" @onclick="()=>ChooseFlat(r.Id)">Flat cost for this shift</button>
+                                        @if(flatId==r.Id)
+                                        {
+                                            <label>USD<input type="number" class="form-control" min="0.01" step="0.01" @bind="flat" /></label>
+                                            <button class="btn btn-sm btn-primary" disabled="@(flat is not >0)" @onclick="()=>Run(u=>Service.Approve(u,Kind,Id,r.Id,null,flat))">Approve flat cost</button>
+                                        }
+                                    }
+                                }
+                                <button class="btn btn-sm btn-link text-danger" @onclick="()=>Correct(r.Id,false,r.Approved)">Void</button>
+                            }
+                        }
+                    </div>
+                }
+            }
+        </fieldset>
+    }
+</div>
+@code {
+    [Parameter] public string Kind {get;set;}="";
+    [Parameter] public long Id {get;set;}
+    private TimeSheet? sheet;
+    private DateOnly day;
+    private TimeOnly? start,finish;
+    private int unpaid,breakOut;
+    private string category="Materials",reference="",reason="";
+    private decimal? amount,flat;
+    private string? message;
+    private bool busy,expense,approved;
+    private long? edit,closing,flatId,correction;
+    private static string Iso(DateOnly d)=>d.ToString("yyyy-MM-dd");
+    private static string Usd(decimal? n)=>n?.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("en-US"))??"Unavailable";
+    private static string Hours(int minutes)=>$"{minutes/60}h {minutes%60:00}m";
+    private static string Stamp(DateTimeOffset? d,string zone)=>d.HasValue?TimeZoneInfo.ConvertTimeBySystemTimeZoneId(d.Value,zone).ToString("MMM d HH:mm zzz"):"open";
+    private void Clear(){edit=closing=flatId=correction=null;unpaid=breakOut=0;reason=reference="";flat=amount=null;start=finish=null;}
+    private void Edit(long id){Clear();edit=id;}
+    private void ChooseFlat(long id){Clear();flatId=id;}
+    private void Correct(long id,bool isCost,bool wasApproved){Clear();correction=id;expense=isCost;approved=wasApproved;}
+    private Task Record(long assignment,string state)=>Run(u=>Service.Record(u,Kind,Id,assignment,day,state,start,finish,state=="Present"?unpaid:0));
+    protected override Task OnParametersSetAsync(){sheet=null;day=default;Clear();return Run(null);}
+    private async Task Run(Func<ClaimsPrincipal,Task>? action)
+    {
+        if(busy)return;
+        busy=true;message=null;
+        var (kind,id)=(Kind,Id);
+        try
+        {
+            var u=(await Auth.GetAuthenticationStateAsync()).User;
+            if(action!=null)await action(u);
+            var current=await Service.Sheet(u,kind,id);
+            if(kind==Kind&&id==Id)
+            {
+                sheet=current;
+                if(day==default)day=sheet.Today;
+                Clear();
+                if(action!=null)message="Saved.";
+            }
+        }
+        catch(WorkforceError e){message=e.Message;}
+        catch(Exception){sheet=null;message="Time sheet unavailable. Reload to confirm the latest entries.";}
+        finally{busy=false;}
+    }
+}

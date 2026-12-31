@@ -24,6 +24,8 @@
             <label class="mb-2"><input type="checkbox" @bind="active" /> Available for assignments</label>
             <button class="btn btn-outline-primary align-self-start" @onclick="Save">Save directory details</button>
         </fieldset>
+        <a class="btn btn-outline-primary mb-3" href="@($"/workforce/{w.Id}/rates")">Hourly job cost rates</a>
+        <a class="btn btn-outline-primary mb-3" href="@($"/workforce/{w.Id}/time")">Monthly time and attendance</a>
         <h2 class="h5">Active assignments</h2>
         @if(assignments.Count==0){<p>No current jobs.</p>}
         @foreach(var job in assignments){<a class="d-block mb-2" href="@($"/crew/{job.Kind}/{job.Target}")">@job.Label · View crew</a>}

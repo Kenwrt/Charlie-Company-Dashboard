@@ -1,0 +1,72 @@
+@page "/workforce/{Id:long}/rates"
+@attribute [Authorize(Roles=ApplicationRoles.Administrator)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject WorkforceService Staff
+@inject JobTimeService Service
+@inject AuthenticationStateProvider Auth
+<PageTitle>Hourly job costs</PageTitle>
+<div class="container py-4" style="max-width:760px">
+    <a href="@($"/workforce/{Id}")">← Worker details</a>
+    <h1 class="my-3">Hourly job costs</h1>
+    @if(message!=null){<p role="status" class="alert alert-info">@message</p>}
+    @if(person is {} w)
+    {
+        <h2 class="h5">@w.Name · @w.Kind</h2>
+        <p>Enter the full hourly cost to the business, including any labor burden. The latest rate effective on the work date applies when you approve time. A new rate for the same date supersedes the earlier rate. Approved costs stay fixed.</p>
+        <fieldset class="card card-body mb-4" disabled="@busy">
+            <div class="row g-3 align-items-end">
+                <label class="col-sm">Effective date<input class="form-control" type="date" @bind="day" /></label>
+                <label class="col-sm">USD per hour<input class="form-control" type="number" min="0.01" step="0.01" @bind="amount" /></label>
+                <div class="col-sm-auto"><button disabled="@(amount is not >0)" class="btn btn-primary" @onclick="Save">Save rate</button></div>
+            </div>
+        </fieldset>
+        <h2 class="h5">Rate history</h2>
+        @if(rates.Count==0){<p>No hourly cost set.</p>}
+        @foreach(var r in rates)
+        {
+            <div class="py-2 border-bottom">@r.Effective.ToString("MMM d, yyyy") · @r.Hourly.ToString("C2") per hour · #@r.Id</div>
+        }
+    }
+</div>
+@code {
+    [Parameter] public long Id {get;set;}
+    private Worker? person;
+    private List<LaborRate> rates=[];
+    private DateOnly day;
+    private decimal? amount;
+    private string? message;
+    private bool busy;
+    protected override async Task OnParametersSetAsync()
+    {
+        var id=Id;
+        person=null;amount=null;message=null;
+        try
+        {
+            var user=(await Auth.GetAuthenticationStateAsync()).User;
+            var w=await Staff.Require(user,id);
+            var op=(await Staff.Operations(user)).Single(x=>x.Id==w.Operation);
+            var history=await Service.Rates(user,id);
+            if(id!=Id)return;
+            day=JobTimeService.Day(DateTimeOffset.UtcNow,TimeZoneInfo.FindSystemTimeZoneById(op.TimeZone));
+            person=w;rates=history;
+        }
+        catch(Exception){message="Worker unavailable.";}
+    }
+    private async Task Save()
+    {
+        if(person==null || busy || !amount.HasValue)return;
+        busy=true;
+        var id=person.Id;
+        try
+        {
+            var user=(await Auth.GetAuthenticationStateAsync()).User;
+            await Service.SetRate(user,id,day,amount.Value);
+            var history=await Service.Rates(user,id);
+            if(Id==id){rates=history;amount=null;message="Rate saved.";}
+        }
+        catch(WorkforceError e){message=e.Message;}
+        catch(Exception){person=null;message="Reload the worker to check the rate.";}
+        finally{busy=false;}
+    }
+}

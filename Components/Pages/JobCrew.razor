@@ -10,6 +10,7 @@
     @if(crew is {} c)
     {
         <h1 class="mt-3">@c.Job.Label · Crew</h1>
+        <a class="btn btn-primary mb-2" href="@($"/job-time/{Kind}/{Id}")">Time and attendance</a>
         <p>Assignments stay in CentCom. They do not dispatch work or send notifications.</p>
         <fieldset disabled="@busy" class="card card-body mb-4">
             @if(c.Available.Count>0)

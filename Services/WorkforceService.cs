@@ -162,6 +162,16 @@ internal sealed class WorkforceService(IDbContextFactory<ApplicationDbContext> f
         var job=await Target(user,kind,id);
         var actor=Actor(user);
         await using var db=await factory.CreateDbContextAsync();
+        await using var tx=await db.Database.BeginTransactionAsync();
+        var locked=await db.Database.SqlQuery<long>($"""
+            SELECT id AS "Value" FROM workforce_assignments WHERE id={assignment} AND op={job.Operation}
+                AND customer={job.Customer} AND (({kind}='work' AND work={id}) OR ({kind}='job' AND job={id})) FOR UPDATE
+            """).ToListAsync();
+        if(locked.Count!=1)throw new WorkforceError("Assignment unavailable.");
+        if(await db.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM workforce_time WHERE assignment={assignment} AND voided_at IS NULL
+                AND started IS NOT NULL AND finished IS NULL
+            """).AnyAsync())throw new WorkforceError("Clock out before ending this assignment.");
         if(await db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH closed AS (
                 UPDATE workforce_assignments SET ended=clock_timestamp(),ended_by={actor}
@@ -171,5 +181,6 @@ internal sealed class WorkforceService(IDbContextFactory<ApplicationDbContext> f
             INSERT INTO workforce_events(worker,actor,action,assignment)
             SELECT worker,{actor},'Ended assignment',id FROM closed
             """)!=1)throw new WorkforceError("Assignment is no longer available.");
+        await tx.CommitAsync();
     }
 }
