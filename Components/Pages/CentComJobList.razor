@@ -45,6 +45,7 @@
             <div><p class="eyebrow">@c.Company</p><h1>Job CC-@job.Id</h1>
                 <p>@c.CustomerName · @c.Address</p></div>
             <a class="btn btn-primary" href="@($"/files/{job.Customer}/work/{job.Id}")">Job files and uploads</a>
+            <a class="btn btn-outline-secondary" href="@($"/messages/{job.Customer}/work/{job.Id}")">Messages</a>
         </div>
         <p>Created @job.Created.ToString("MMM d, yyyy HH:mm") UTC from
             <a href="@($"/estimates/{job.Quote}/proposals")">estimate @c.Estimate · version @c.Revision</a>.

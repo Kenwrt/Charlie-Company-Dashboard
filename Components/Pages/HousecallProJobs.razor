@@ -98,6 +98,7 @@
                     <td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{job.LocalOperation.Slug}/jobs/{job.ExternalId}")">Details</a>
                         <AuthorizeView Roles="@RecordFileLibrary.Roles" Context="fileAccess">
                             <a class="btn btn-sm btn-outline-secondary" href="@($"/files/{job.CustomerId}/job/{job.Id}")">Files</a>
+                            <a class="btn btn-sm btn-outline-secondary" href="@($"/messages/{job.CustomerId}/job/{job.Id}")">Messages</a>
                             <a class="btn btn-sm btn-outline-secondary" href="@($"/crew/job/{job.Id}")">Crew</a>
                             <a class="btn btn-sm btn-outline-secondary" href="@($"/job-time/job/{job.Id}")">Time</a>
                         </AuthorizeView>

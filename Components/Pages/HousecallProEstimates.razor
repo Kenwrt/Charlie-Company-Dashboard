@@ -38,6 +38,7 @@
             <td><a class="btn btn-sm btn-outline-primary" href="@($"hcp/{estimate.LocalOperation.Slug}/estimates/{estimate.ExternalId}")">Details</a>
                 <AuthorizeView Roles="@RecordFileLibrary.Roles" Context="fileAccess">
                     <a class="btn btn-sm btn-outline-secondary" href="@($"/files/{estimate.CustomerId}/estimate/{estimate.Id}")">Files</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="@($"/messages/{estimate.CustomerId}/estimate/{estimate.Id}")">Messages</a>
                 </AuthorizeView>
             </td>
         </tr>

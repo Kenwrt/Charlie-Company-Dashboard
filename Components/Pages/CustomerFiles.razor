@@ -50,6 +50,7 @@
             <p>New uploads belong to this job. Linked estimate files keep their original locations.</p>
         }
         <h1>@customer.Name</h1>
+        <a href="@($"/messages/{customer.Id}/{selected.Kind}/{selected.Target}")">Email and text history</a>
         <p>@operations.Single(x=>x.Id==customer.Operation).EffectiveDisplayName · Customer #@customer.Id @(customer.Review ? "· Needs review" : "")</p>
         <label class="scope">File destination
             <select class="form-select" value="@PathFor(selected)" @onchange="Change">

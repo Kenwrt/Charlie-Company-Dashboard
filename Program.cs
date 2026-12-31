@@ -81,6 +81,7 @@ try
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddScoped<JobTimeService>();
     builder.Services.AddScoped<JobBillingService>();
+    builder.Services.AddScoped<CustomerMessageService>();
     builder.Services.AddScoped<WorkerVault>();
     builder.Services.AddHttpClient("CentComProposals",client=>{
         client.BaseAddress=new Uri("https://api.resend.com/");

@@ -1,0 +1,195 @@
+@page "/messages"
+@page "/messages/{CustomerId:long}/{Kind}/{TargetId:long}"
+@attribute [Authorize(Roles=RecordFileLibrary.Roles)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@using System.Security.Claims
+@inject CustomerMessageService Service
+@inject WorkforceService Staff
+@inject RecordFileLibrary Library
+@inject AuthenticationStateProvider Auth
+@inject NavigationManager Nav
+@inject ILogger<CustomerHistory> Log
+
+<PageTitle>Message history</PageTitle>
+<div class="container py-4" style="max-width:960px">
+    <h1>Message history</h1>
+    @if(status!=null){<p role="status" class="alert alert-info">@status</p>}
+    <fieldset disabled="@busy">
+        @if(Kind==null && operations.Length>0)
+        {
+            <div class="d-flex align-items-end gap-2 flex-wrap mb-3">
+                <label>Operation<select class="form-select" @bind="op" @bind:after="Search">
+                    @foreach(var o in operations){<option value="@o.Id">@o.EffectiveDisplayName</option>}
+                </select></label>
+                <label class="flex-grow-1">Customer, contact, address, estimate or job
+                    <input class="form-control" type="search" maxlength="160" @bind="term" @bind:event="oninput" @onkeydown="Key" />
+                </label>
+                <button class="btn btn-primary" @onclick="Search">Find customer</button>
+            </div>
+            @if(matches.Count==0){<p>No matching customers in this operation.</p>}
+            @if(matches.Count>50){<p>Showing the first 50 results. Narrow your search to see more.</p>}
+            <div class="list-group">
+                @foreach(var c in matches.Take(50))
+                {
+                    <a class="list-group-item list-group-item-action" href="@($"/messages/{c.Id}/customer/{c.Id}")">@c.Name · Customer #@c.Id @(c.Review?" · Needs review":"")</a>
+                }
+            </div>
+        }
+        else if(customer!=null && target is {} t)
+        {
+            <a href="/messages">All customers</a>
+            <a class="ms-3" href="@($"/files/{t.Customer}/{t.Kind}/{t.Target}")">Customer files</a>
+            <h2 class="h4 mt-3">@customer.Name · #@customer.Id</h2>
+            <p>@(operation!.EffectiveDisplayName) · @zone.Id @(customer.Review?" · Confirm customer identity before logging messages.":"")</p>
+            <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+                <label class="flex-grow-1">History and new message destination
+                    <select class="form-select" value="@PathFor(t)" @onchange="Navigate">
+                        @foreach(var x in targets){<option value="@PathFor(x)">@(x.Kind=="customer"?"Customer · all messages":x.Label)</option>}
+                    </select>
+                </label>
+                <label>Channel<select class="form-select" @bind="filter" @bind:after="Filter">
+                    <option value="">All</option><option>Email</option><option>SMS</option>
+                </select></label>
+                <label>Direction<select class="form-select" @bind="directionFilter" @bind:after="Filter">
+                    <option value="">Both</option><option>Inbound</option><option>Outbound</option>
+                </select></label>
+            </div>
+            <p class="small">Includes directly linked records and CentCom email events. Housecall Pro Inbox messages require import or manual entry. Logging a message does not send it.</p>
+            <details @key="t" class="card card-body mb-2">
+                <summary>Log an existing email or text for @t.Label</summary>
+                <div class="row g-2 my-2">
+                    <label class="col-md-3">Channel<select class="form-select" @bind="channel"><option>Email</option><option>SMS</option></select></label>
+                    <label class="col-md-3">Direction<select class="form-select" @bind="direction"><option>Inbound</option><option>Outbound</option></select></label>
+                    <label class="col-md-6">Message time (@zone.Id)<input class="form-control" type="datetime-local" @bind="when" @bind:format="yyyy-MM-ddTHH:mm" /></label>
+                    <label class="col-12">Customer email or phone<input class="form-control" maxlength="320" @bind="contact" /></label>
+                    @if(channel=="Email"){<label class="col-12">Subject<input class="form-control" maxlength="300" @bind="subject" /></label>}
+                    <label class="col-12">Message<textarea rows="5" class="form-control" maxlength="12000" @bind="body"></textarea></label>
+                </div>
+                <p class="small">Permanent record. Omit passwords, payment details and private signing links.</p>
+                <button class="btn btn-primary" @onclick="LogOne">Save to @t.Label</button>
+            </details>
+            @if(admin)
+            {
+                <details class="card card-body mb-3">
+                    <summary>Import correspondence for @t.Label</summary>
+                    <p class="mt-2">Paste a JSON array for this record only. Use unique source IDs and timestamps with UTC offsets. Up to 100 messages and 20,000 characters. Exact repeats are skipped. Conflicting IDs reject the batch.</p>
+                    <pre>@Example(t.Customer)</pre>
+                    <label>Source<select class="form-select" @bind="source">@foreach(var s in CustomerMessageService.Sources){<option>@s</option>}</select></label>
+                    <label class="d-block mt-2">JSON<textarea class="form-control" rows="4" maxlength="20000" @bind="json"></textarea></label>
+                    <button class="btn btn-outline-primary mt-2" @onclick="Import">Import to @t.Label</button>
+                </details>
+            }
+            @if(rows.Count==0){<p class="mt-4">No messages match this view.</p>}
+            @foreach(var r in rows.Take(25))
+            {
+                var link=targets.FirstOrDefault(x=>x.Kind==r.Kind && x.Target==r.Target);
+                <article class="card card-body mb-2" style="overflow-wrap:anywhere">
+                    <div class="d-flex flex-wrap justify-content-between gap-2">
+                        <strong>@r.Channel · @r.Direction</strong>
+                        <span>@TimeZoneInfo.ConvertTime(r.Occurred,zone).ToString("MMM d, yyyy h:mm tt zzz")</span>
+                    </div>
+                    <div class="small mb-2">@r.Source · @if(link!=null){<a href="@PathFor(link)">@link.Label</a>}else{<span>Original @r.Kind #@r.Target</span>} @r.Content.Contact</div>
+                    <strong>@r.Content.Subject</strong>
+                    <div style="white-space:pre-wrap">@r.Content.Body</div>
+                </article>
+            }
+            @if(page>0){<button class="btn btn-outline-primary" @onclick="()=>Page(page-1)">Newer</button>}
+            @if(rows.Count>25){<button class="btn btn-outline-primary" @onclick="()=>Page(page+1)">Older</button>}
+        }
+    </fieldset>
+</div>
+
+@code {
+    [Parameter]public long CustomerId {get;set;}
+    [Parameter]public string? Kind {get;set;}
+    [Parameter]public long TargetId {get;set;}
+    LocalOperation[] operations=[];
+    LocalOperation? operation;
+    TimeZoneInfo zone=TimeZoneInfo.Utc;
+    FileCustomer? customer;
+    FileTarget? target;
+    List<FileCustomer> matches=[];
+    List<FileTarget> targets=[];
+    List<HistoryItem> rows=[];
+    int op,page;
+    string term="",filter="",directionFilter="",channel="Email",direction="Inbound",source="Housecall Pro";
+    string body="",subject="",contact="",json="",reference="";
+    DateTime when;
+    string? status;
+    bool busy,admin;
+    readonly SemaphoreSlim gate=new(1);
+
+    static string Example(long customerId)=>System.Text.Json.JsonSerializer.Serialize(new[]{
+        new Correspondence(customerId,"provider-id","2026-01-15T14:30:00Z","SMS","Inbound","Customer phone","","Text here")});
+    static string PathFor(FileTarget t)=>$"/messages/{t.Customer}/{t.Kind}/{t.Target}";
+    void Navigate(ChangeEventArgs e)
+    {
+        if(targets.Any(x=>PathFor(x)==e.Value?.ToString()))Nav.NavigateTo(e.Value!.ToString()!);
+    }
+    void Reset()
+    {
+        contact=subject=body=json="";
+        reference=Guid.NewGuid().ToString("N");
+        when=TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow,zone).DateTime;
+    }
+    protected override Task OnParametersSetAsync()=>Run(async u=>{
+        customer=null;target=null;matches=[];rows=[];page=0;filter=directionFilter="";
+        operations=await Staff.Operations(u,false);
+        if(operations.Length==0)throw new UnauthorizedAccessException();
+        if(Kind==null)
+        {
+            op=operations[0].Id;
+            matches=await Library.Search(u,op,term,default);
+            return;
+        }
+        customer=await Library.Customer(u,CustomerId,default)??throw new UnauthorizedAccessException();
+        operation=operations.SingleOrDefault(x=>x.Id==customer.Operation)??throw new UnauthorizedAccessException();
+        zone=TimeZoneInfo.FindSystemTimeZoneById(operation.TimeZone);
+        targets=await Library.Targets(u,CustomerId,default);
+        target=targets.SingleOrDefault(x=>x.Kind==Kind && x.Target==TargetId)??throw new UnauthorizedAccessException();
+        admin=(await Staff.Operations(u)).Any(o=>o.Id==operation.Id);
+        Reset();
+        await Load(u);
+    },true);
+
+    Task Key(KeyboardEventArgs e)=>e.Key=="Enter"?Search():Task.CompletedTask;
+    Task Search()=>Run(async u=>{
+        matches=[];
+        if(!(await Staff.Operations(u,false)).Any(o=>o.Id==op))throw new UnauthorizedAccessException();
+        matches=await Library.Search(u,op,term,default);
+    });
+    Task Filter()=>Page(0);
+    Task Page(int n)=>Run(async u=>{page=n;await Load(u);});
+    async Task Load(ClaimsPrincipal u)=>rows=await Service.Read(u,target!,filter,directionFilter,page);
+    Task LogOne()=>Run(async u=>{
+        if(when==default || zone.IsInvalidTime(when) || zone.IsAmbiguousTime(when))
+            throw new WorkforceError("Choose an unambiguous local time or import with an explicit offset.");
+        var at=new DateTimeOffset(when,zone.GetUtcOffset(when));
+        await Save(u,"Manual",[new(target!.Customer,reference,at.ToString("O"),channel,direction,contact,channel=="Email"?subject:"",body)]);
+    });
+    Task Import()=>Run(u=>Save(u,source,CustomerMessageService.Parse(json)));
+    async Task Save(ClaimsPrincipal u,string origin,Correspondence[] messages)
+    {
+        var added=await Service.Save(u,target!,origin,messages);
+        Reset();page=0;filter=directionFilter="";
+        status=$"{added} saved · {messages.Length-added} already recorded.";
+        await Load(u);
+    }
+    async Task Run(Func<ClaimsPrincipal,Task> action,bool route=false)
+    {
+        if(busy&&!route)return;
+        await gate.WaitAsync();
+        busy=true;status=null;
+        try{await action((await Auth.GetAuthenticationStateAsync()).User);}
+        catch(WorkforceError e){status=e.Message;}
+        catch(UnauthorizedAccessException){target=null;matches=[];rows=[];status="Record unavailable.";}
+        catch(Exception e)
+        {
+            target=null;matches=[];rows=[];
+            Log.LogError("Correspondence operation failed ({Type})",e.GetType().Name);
+            status="Message history unavailable. Reload to review before retrying.";
+        }
+        finally{busy=false;gate.Release();}
+    }
+}
