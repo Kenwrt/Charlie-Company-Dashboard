@@ -23,6 +23,18 @@ public sealed class RecordFileImporter(IDbContextFactory<ApplicationDbContext> f
     internal async Task Import(CancellationToken ct)
     {
         await using var db=await factory.CreateDbContextAsync(ct);
+        var personnel=await db.Database.SqlQuery<FileObject>($"""
+            SELECT id AS "Id",object_key AS "Key",size_bytes AS "Size",digest AS "Digest",'' AS "Name",'' AS "Mime"
+            FROM workforce_files WHERE verified IS NULL AND created<now()-interval '3 minutes'
+              AND created>now()-interval '1 day'
+            ORDER BY created DESC LIMIT 20
+            """).ToListAsync(ct);
+        foreach(var file in personnel)
+        {
+            try { if(await objects.ExistsAsync(file.Key,ct))await WorkerVault.Verify(db,objects,file,ct); }
+            catch(Exception ex) when(!ct.IsCancellationRequested)
+            { log.LogWarning("Personnel verification deferred {FileId} ({Failure})",file.Id,ex.GetType().Name); }
+        }
         var pending=await db.Database.SqlQuery<FileObject>($"""
             SELECT id AS "Id",object_key AS "Key",size_bytes AS "Size",digest AS "Digest",filename AS "Name",mime AS "Mime"
             FROM record_files WHERE origin='upload' AND verified IS NULL AND created<now()-interval '3 minutes'

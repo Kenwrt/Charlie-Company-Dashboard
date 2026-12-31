@@ -1,0 +1,87 @@
+@page "/workforce"
+@attribute [Authorize(Roles = ApplicationRoles.Administrator)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject WorkforceService Staff
+@inject AuthenticationStateProvider Auth
+@inject NavigationManager Nav
+
+<PageTitle>Workforce</PageTitle>
+<section class="dashboard-shell">
+    <div class="dashboard-header">
+        <div><p class="eyebrow">Personnel administration</p><h1>Workforce</h1>
+            <p>Manage employees and contractors. Assign crews from CentCom jobs or Housecall Pro jobs.</p>
+        </div>
+        <button class="btn btn-primary" disabled="@(op==0 || busy)" @onclick="()=>adding=true">Add worker</button>
+    </div>
+    <div class="row g-3 mb-4">
+        <label class="col-md-6">Operation
+            <select class="form-select" disabled="@busy" @bind="op" @bind:after="Load">
+                @foreach(var o in operations){<option value="@o.Id">@o.EffectiveDisplayName</option>}
+            </select>
+        </label>
+        <label class="col-md-6">Search workers<input class="form-control" @bind="search" @bind:event="oninput" placeholder="Name, type or trade" /></label>
+    </div>
+    @if(message!=null){<p role="status" class="alert alert-info">@message</p>}
+    @if(adding)
+    {
+        <fieldset class="card card-body mb-3" disabled="@busy">
+            <h2 class="h5">New worker</h2>
+            <p>Use the name and trade you want shown to crew coordinators. Add private details after saving.</p>
+            <div class="row g-2 mb-3">
+                <label class="col-sm">Display name<input class="form-control" maxlength="120" @bind="name" /></label>
+                <label class="col-sm">Type<select class="form-select" @bind="kind"><option>Employee</option><option>Contractor</option></select></label>
+                <label class="col-sm">Trade or position<input class="form-control" maxlength="100" @bind="trade" /></label>
+            </div>
+            <div><button class="btn btn-primary" @onclick="Create">Create worker</button>
+                <button class="btn btn-link" @onclick="()=>adding=false">Cancel</button></div>
+        </fieldset>
+    }
+    <p>@workers.Count(w=>w.Active && w.Kind=="Employee") active employees · @workers.Count(w=>w.Active && w.Kind=="Contractor") active contractors · @workers.Count(w=>!w.Active) inactive</p>
+    <div class="table-responsive"><table class="table align-middle">
+        <thead><tr><th>Worker</th><th>Type</th><th>Trade</th><th>Status</th></tr></thead>
+        <tbody>
+            @foreach(var w in workers.Where(w=>$"{w.Name} {w.Kind} {w.Trade}".Contains(search.Trim(),StringComparison.OrdinalIgnoreCase)))
+            {
+                <tr><td><a href="@($"/workforce/{w.Id}")">@w.Name · #@w.Id</a></td><td>@w.Kind</td><td>@w.Trade</td><td>@(w.Active?"Active":"Inactive")</td></tr>
+            }
+        </tbody>
+    </table></div>
+    @if(workers.Count==0 && !busy){<p>No workers in this operation.</p>}
+</section>
+@code {
+    private LocalOperation[] operations=[];
+    private int op;
+    private List<Worker> workers=[];
+    private string name="",trade="",kind="Employee",search="";
+    private bool adding,busy;
+    private string? message;
+    protected override async Task OnInitializedAsync()
+    {
+        operations=await Staff.Operations((await Auth.GetAuthenticationStateAsync()).User);
+        op=operations.FirstOrDefault()?.Id??0;
+        await Load();
+    }
+    private async Task Load()
+    {
+        adding=false;
+        busy=true;
+        name=trade=search="";
+        workers=[];
+        try{workers=await Staff.Directory((await Auth.GetAuthenticationStateAsync()).User,op);}
+        finally{busy=false;}
+    }
+    private async Task Create()
+    {
+        if(busy)return;
+        busy=true;
+        try
+        {
+            var id=await Staff.Save((await Auth.GetAuthenticationStateAsync()).User,op,0,0,name,kind,trade,true);
+            Nav.NavigateTo($"/workforce/{id}");
+        }
+        catch(WorkforceError ex){message=ex.Message;}
+        catch(Exception){message="Unable to confirm creation. Refresh the directory before retrying.";}
+        finally{busy=false;}
+    }
+}

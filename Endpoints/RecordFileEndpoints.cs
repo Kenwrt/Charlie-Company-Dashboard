@@ -58,7 +58,7 @@ public static class RecordFileEndpoints
         }
     }
 
-    private static async Task<string> Identify(IFormFile file,Stream input,CancellationToken ct)
+    internal static async Task<string> Identify(IFormFile file,Stream input,CancellationToken ct)
     {
         var ext=Path.GetExtension(file.FileName).ToLowerInvariant();
         if(ext==".docx")

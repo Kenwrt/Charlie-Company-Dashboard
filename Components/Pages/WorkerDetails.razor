@@ -1,0 +1,129 @@
+@page "/workforce/{Id:long}"
+@attribute [Authorize(Roles = ApplicationRoles.Administrator)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject WorkforceService Staff
+@inject WorkerVault Vault
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Worker details</PageTitle>
+<div class="container py-4" style="max-width:900px">
+    <a href="/workforce">← Workforce</a>
+    @if(message!=null){<p class="alert alert-info mt-3" role="status">@message</p>}
+    @if(person is {} w)
+    {
+        <h1 class="mt-3">@w.Name</h1>
+        <p>@operation · Worker #@w.Id · @(w.Active?"Active":"Inactive")</p>
+        <fieldset class="card card-body mb-4" disabled="@busy">
+            <h2 class="h5">Directory details</h2>
+            <div class="row g-2 mb-3">
+                <label class="col-sm">Display name<input class="form-control" maxlength="120" @bind="name" /></label>
+                <label class="col-sm">Type<select class="form-select" @bind="kind"><option>Employee</option><option>Contractor</option></select></label>
+                <label class="col-sm">Trade or position<input class="form-control" maxlength="100" @bind="trade" /></label>
+            </div>
+            <label class="mb-2"><input type="checkbox" @bind="active" /> Available for assignments</label>
+            <button class="btn btn-outline-primary align-self-start" @onclick="Save">Save directory details</button>
+        </fieldset>
+        <h2 class="h5">Active assignments</h2>
+        @if(assignments.Count==0){<p>No current jobs.</p>}
+        @foreach(var job in assignments){<a class="d-block mb-2" href="@($"/crew/{job.Kind}/{job.Target}")">@job.Label · View crew</a>}
+        <h2 class="h4 mt-4">Private personnel records</h2>
+        <p>Administrator access only. Each submission saves a separate encrypted version in R2. Previous versions remain available. Access is logged.</p>
+        <details class="card card-body mb-3">
+            <summary>Save a private profile</summary>
+            <form @key="w.Id" method="post" action="@($"/workforce/{w.Id}/private/profile")" autocomplete="off" data-enhance="false">
+                <AntiforgeryToken />
+                <p class="mt-2">Enter the complete profile for this version. Blank fields do not inherit earlier values.</p>
+                <div class="row g-2">
+                    <label class="col-sm-6">Legal name<input required name="legal" maxlength="180" class="form-control" /></label>
+                    <label class="col-sm-6">Birth date<input type="date" name="birth" class="form-control" /></label>
+                    <label class="col-12">Mailing address<input name="address" maxlength="500" class="form-control" /></label>
+                    <label class="col-sm-6">Email<input type="email" name="email" maxlength="254" class="form-control" /></label>
+                    <label class="col-sm-6">Phone<input type="tel" name="phone" maxlength="40" class="form-control" /></label>
+                    <label class="col-sm-6">Start date<input type="date" name="start" class="form-control" /></label>
+                    <label class="col-sm-6">End date<input type="date" name="end" class="form-control" /></label>
+                    <label class="col-sm-6">Tax ID type<select name="type" class="form-select"><option>None</option><option>SSN</option><option>EIN</option></select></label>
+                    <label class="col-sm-6">Tax ID (optional)<input name="identifier" type="password" autocomplete="new-password" inputmode="numeric" maxlength="11" class="form-control" /></label>
+                </div>
+                <button class="btn btn-primary mt-3">Save encrypted profile</button>
+            </form>
+        </details>
+        <form @key="w.Id" method="post" enctype="multipart/form-data" action="@($"/workforce/{w.Id}/private/upload")" data-enhance="false" class="card card-body mb-3">
+            <AntiforgeryToken />
+            <div class="row g-2 mb-2">
+                <label class="col-sm-4">Record type<select class="form-select" name="category">
+                    @foreach(var item in WorkerVault.Categories){<option>@item</option>}
+                </select></label>
+                <label class="col-sm-8">Private document · PDF, JPG or PNG up to 10 MiB<input class="form-control" required type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" /></label>
+            </div>
+            <button class="btn btn-primary align-self-start">Upload encrypted document</button>
+        </form>
+        @foreach(var doc in documents)
+        {
+            <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom py-2">
+                <span>@doc.Category · @doc.Extension.ToUpperInvariant() · @Stamp(doc.Created)</span>
+                @if(doc.Verified)
+                {
+                    <form method="post" target="_blank" rel="noopener" data-enhance="false" action="@($"/workforce/{w.Id}/private/open")">
+                        <AntiforgeryToken /><input type="hidden" name="file" value="@doc.Id" />
+                        <button class="btn btn-sm btn-outline-secondary">@(doc.Extension=="json"?"Reveal full profile":"Download private copy")</button>
+                    </form>
+                }
+                else { <span>Unverified · unavailable</span> }
+            </div>
+        }
+        <details class="mt-4"><summary>Recent activity</summary>
+            @foreach(var ev in events){<div>@Stamp(ev.Recorded) · @ev.Action</div>}
+        </details>
+    }
+</div>
+@code {
+    [Parameter] public long Id {get;set;}
+    [SupplyParameterFromQuery(Name="result")] public string? Result {get;set;}
+    private Worker? person;
+    private List<WorkerDocument> documents=[];
+    private List<FileTarget> assignments=[];
+    private List<WorkerEvent> events=[];
+    private string name="",kind="",trade="",operation="";
+    private string? message;
+    private bool active,busy;
+    private static string Stamp(DateTimeOffset time)=>time.ToString("MMM d, yyyy HH:mm:ss 'UTC'");
+    protected override async Task OnParametersSetAsync()
+    {
+        person=null;
+        message=Result switch {"saved"=>"Saved and verified in R2.","invalid"=>"Check the fields, file format and size.",
+            "unavailable"=>"Unable to confirm storage. Check the record list before retrying.",_=>null};
+        await Load(Id);
+    }
+    private async Task Load(long id)
+    {
+        try
+        {
+            var user=(await Auth.GetAuthenticationStateAsync()).User;
+            var w=await Staff.Require(user,id);
+            var ops=await Staff.Operations(user);
+            var files=await Vault.Documents(user,id);
+            var jobs=await Staff.Assignments(user,id);
+            var log=await Staff.History(user,id);
+            if(id!=Id)return;
+            operation=ops.Single(o=>o.Id==w.Operation).EffectiveDisplayName;
+            documents=files;assignments=jobs;events=log;
+            name=w.Name;trade=w.Trade;kind=w.Kind;active=w.Active;person=w;
+        }
+        catch(Exception){person=null;message="Worker record unavailable."; }
+    }
+    private async Task Save()
+    {
+        if(busy||person is not {} w)return;
+        busy=true;
+        try
+        {
+            await Staff.Save((await Auth.GetAuthenticationStateAsync()).User,w.Operation,w.Id,w.Revision,name,kind,trade,active);
+            message="Directory updated.";
+            await Load(w.Id);
+        }
+        catch(WorkforceError e){message=e.Message;}
+        catch(Exception){person=null;message="Unable to confirm the update. Reload the worker record.";}
+        finally{busy=false;}
+    }
+}

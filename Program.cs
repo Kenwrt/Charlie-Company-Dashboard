@@ -77,6 +77,8 @@ try
     builder.Services.AddScoped<ProposalService>();
     builder.Services.AddScoped<CentComJobs>();
     builder.Services.AddScoped<ChangeOrders>();
+    builder.Services.AddScoped<WorkforceService>();
+    builder.Services.AddScoped<WorkerVault>();
     builder.Services.AddHttpClient("CentComProposals",client=>{
         client.BaseAddress=new Uri("https://api.resend.com/");
         client.Timeout=TimeSpan.FromSeconds(30);
@@ -275,7 +277,7 @@ try
     app.UseHttpsRedirection();
     app.Use(async (context, next) =>
     {
-        if (context.Request.Path.StartsWithSegments("/reports/runs"))
+        if (context.Request.Path.StartsWithSegments("/reports/runs") || context.Request.Path.StartsWithSegments("/workforce"))
         {
             context.Response.Headers.CacheControl = "no-store, private";
             context.Response.Headers.Pragma = "no-cache";
@@ -302,6 +304,7 @@ try
     app.MapEstimateMediaEndpoints();
     app.MapDocumentControlEndpoints();
     app.MapRecordFiles();
+    app.MapWorkforce();
     app.MapProposals();
     app.MapRazorComponents<App>()
         .AddInteractiveServerRenderMode();
