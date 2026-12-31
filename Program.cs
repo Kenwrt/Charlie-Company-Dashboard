@@ -76,6 +76,7 @@ try
     builder.Services.AddHostedService(sp=>sp.GetRequiredService<ProposalArchive>());
     builder.Services.AddScoped<ProposalService>();
     builder.Services.AddScoped<CentComJobs>();
+    builder.Services.AddScoped<ChangeOrders>();
     builder.Services.AddHttpClient("CentComProposals",client=>{
         client.BaseAddress=new Uri("https://api.resend.com/");
         client.Timeout=TimeSpan.FromSeconds(30);

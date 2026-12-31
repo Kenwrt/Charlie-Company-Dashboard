@@ -14,7 +14,7 @@ internal sealed class ProposalArchive(IDbContextFactory<ApplicationDbContext> fa
     {
         var file=await db.Database.SqlQuery<FileObject>($"""
             SELECT id AS "Id",object_key AS "Key",size_bytes AS "Size",digest AS "Digest",filename AS "Name",mime AS "Mime"
-            FROM record_file_library WHERE id={id} AND customer={p.Customer} AND op={p.Operation} AND quote={p.Quote}
+            FROM record_file_library WHERE id={id} AND customer={p.Customer} AND op={p.Operation} AND ((quote={p.Quote} AND {p.JobId==null}) OR (kind='work' AND target={p.JobId}))
             """).SingleAsync(ct);
         using var data=await RecordFileStore.OpenVerified(store,file,ct);
         return (((MemoryStream)data).ToArray(),file.Digest);
@@ -27,8 +27,15 @@ internal sealed class ProposalArchive(IDbContextFactory<ApplicationDbContext> fa
     {
         var json=id==p.Evidence;
         var mime=json?"application/json":"application/pdf";
-        var key=$"centcom/v1/{p.Operation}/{p.Customer}/proposals/{p.Quote}/{p.Id:N}/{id:N}";
+        var key=p.JobId!=null
+            ? $"centcom/v1/{p.Operation}/{p.Customer}/jobs/{p.JobId}/changes/{p.ChangeNo}/{p.Id:N}/{id:N}"
+            : $"centcom/v1/{p.Operation}/{p.Customer}/proposals/{p.Quote}/{p.Id:N}/{id:N}";
         var name=$"{category.Replace(' ','-')}-{p.Id:N}."+(json?"json":"pdf");
+        if(p.JobId!=null)
+        {
+            category=json?"Signature evidence":id==p.Executed?"Signed change order":"Change order";
+            name=$"CC-{p.JobId}-CO-{p.ChangeNo}-"+(json?"evidence.json":id==p.Executed?"signed.pdf":"original.pdf");
+        }
         byte[]? content=null;
         if(!await store.ExistsAsync(key,ct))
         {
@@ -47,8 +54,8 @@ internal sealed class ProposalArchive(IDbContextFactory<ApplicationDbContext> fa
         var digest=ProposalDocument.Hash(saved);
         var actor=id==p.Original?p.PreparedBy:"proposal-signing";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO record_files(id,op,customer,quote,origin,object_key,filename,mime,size_bytes,digest,category,actor,captured,verified)
-            VALUES({id},{p.Operation},{p.Customer},{p.Quote},'upload',{key},{name},{mime},{saved.Length},{digest},
+            INSERT INTO record_files(id,op,customer,quote,work,origin,object_key,filename,mime,size_bytes,digest,category,actor,captured,verified)
+            VALUES({id},{p.Operation},{p.Customer},{(p.JobId==null?(int?)p.Quote:null)},{p.JobId},'upload',{key},{name},{mime},{saved.Length},{digest},
                 {category},{actor},{p.AcceptedAt??p.PreparedAt},now())
             """,ct);
         await RecordFileStore.Audit(db,id,actor,"verified",ct);
@@ -75,7 +82,8 @@ internal sealed class ProposalArchive(IDbContextFactory<ApplicationDbContext> fa
             if(acceptance.OriginalSha256!=original.Digest)throw new InvalidDataException();
             var signed=await Store(db,row,row.Executed,"Signed proposal",()=>ProposalDocument.Render(row,original.Bytes),ct);
             await Store(db,row,row.Evidence,"Signature evidence",()=>JsonSerializer.SerializeToUtf8Bytes(new {
-                Schema="centcom-acceptance-v1",row.Id,row.Operation,row.Customer,row.Quote,row.Version,
+                Schema=row.JobId==null?"centcom-acceptance-v1":"centcom-change-order-v1",
+                row.JobId,row.ChangeNo,row.ContractId,row.PreviousId,row.PriorTotal,row.Adjustment,row.Id,row.Operation,row.Customer,row.Quote,row.Version,
                 row.PreparedBy,row.PreparedAt,row.Recipient,row.SentBy,row.SentAt,row.ProviderId,row.OpenedAt,row.Expires,
                 row.Original,row.Executed,row.Evidence,OriginalSha256=original.Digest,SignedSha256=signed,
                 Proposal=row.Details(),Signature=acceptance

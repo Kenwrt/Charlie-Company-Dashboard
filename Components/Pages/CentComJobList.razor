@@ -23,14 +23,14 @@
             <label>Find a job<input type="search" class="form-control mb-3" @bind="search" @bind:event="oninput" placeholder="Job number, customer or address" /></label>
             <div class="table-responsive">
                 <table class="table align-middle">
-                    <thead><tr><th>Job</th><th>Customer</th><th>Site</th><th>Estimate</th><th>Signed total</th><th>Created (UTC)</th></tr></thead>
+                    <thead><tr><th>Job</th><th>Customer</th><th>Site</th><th>Estimate</th><th>Current contract</th><th>Created (UTC)</th></tr></thead>
                     <tbody>
                     @foreach(var row in rows)
                     {
                         var c=row.Contract;
                         if(!($"CC-{row.Id} {c.CustomerName} {c.Address} {c.Estimate}").Contains(search.Trim(),StringComparison.OrdinalIgnoreCase))continue;
                         <tr><td><a href="@($"/centcom/jobs/{row.Id}")">CC-@row.Id</a></td><td>@c.CustomerName</td><td>@c.Address</td>
-                            <td>@c.Estimate · v@c.Revision</td><td>@c.Total.ToString("C2")</td><td>@row.Created.ToString("MMM d, yyyy")</td></tr>
+                            <td>@c.Estimate · v@c.Revision</td><td>@row.RevisedTotal.ToString("C2")</td><td>@row.Created.ToString("MMM d, yyyy")</td></tr>
                     }
                     </tbody>
                 </table>
@@ -56,7 +56,12 @@
             <a href="@($"/record-files/{job.Executed}")" download data-enhance-nav="false">Signed PDF</a>
             <a href="@($"/record-files/{job.Evidence}")" download data-enhance-nav="false">Signature evidence</a>
         </nav>
-        <h2 class="h5">Signed scope of work</h2>
+        <div class="card card-body mb-4">
+            <h2 class="h5">Current contract value · @job.RevisedTotal.ToString("C2")</h2>
+            <p>Original @c.Total.ToString("C2") · Signed changes @((job.RevisedTotal-c.Total).ToString("C2"))</p>
+            <a href="@($"/centcom/jobs/{job.Id}/changes")">Change orders and signature history</a>
+        </div>
+        <h2 class="h5">Original signed scope of work</h2>
         <p style="white-space:pre-wrap;overflow-wrap:anywhere">@c.Scope</p>
         <table class="table">
             <thead><tr><th>Included work</th><th class="text-end">Amount (USD)</th></tr></thead>
@@ -70,7 +75,7 @@
                 <tr><td>Subtotal</td><td class="text-end">@c.Subtotal.ToString("C2")</td></tr>
                 <tr><td>Discount</td><td class="text-end">@c.Discount.ToString("C2")</td></tr>
                 <tr><td>Tax</td><td class="text-end">@c.Tax.ToString("C2")</td></tr>
-                <tr><th>Signed total</th><th class="text-end">@c.Total.ToString("C2")</th></tr>
+                <tr><th>Original signed total</th><th class="text-end">@c.Total.ToString("C2")</th></tr>
             </tfoot>
         </table>
         <h2 class="h5">Terms and payment arrangements</h2>

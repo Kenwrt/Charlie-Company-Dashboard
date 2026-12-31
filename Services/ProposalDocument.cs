@@ -17,6 +17,16 @@ internal sealed record Acceptance(string FullName,string Consent,string Intent,s
 internal sealed class ProposalRow
 {
     public Guid Id {get;set;}
+    public long? JobId {get;set;}
+    public int? ChangeNo {get;set;}
+    public Guid? ContractId {get;set;}
+    public Guid? PreviousId {get;set;}
+    public decimal? PriorTotal {get;set;}
+    public decimal? Adjustment {get;set;}
+    internal string Label => JobId==null ? "proposal" : $"change order CC-{JobId} / CO-{ChangeNo}";
+    internal string ConsentText => ProposalDocument.Consent.Replace("this proposal","this "+Label);
+    internal string IntentText => JobId==null ? ProposalDocument.Intent :
+        $"I accept {Label}, its scope, terms and revised contract value of USD {Details().Total.ToString("N2",CultureInfo.GetCultureInfo("en-US"))}. I am authorized to sign and intend my typed name to be my electronic signature.";
     public int Operation {get;set;}
     public long Customer {get;set;}
     public int Quote {get;set;}
@@ -69,7 +79,7 @@ internal static class ProposalDocument
         using var imported=source==null ? null : PdfReader.Open(source,PdfDocumentOpenMode.Import);
         if(imported!=null)
             foreach(PdfPage page in imported.Pages) pdf.AddPage(page);
-        pdf.Info.Title=original==null ? "CentCom | Official proposal" : "CentCom | Signed proposal";
+        pdf.Info.Title="CentCom | "+(original==null?"Official ":"Signed ")+row.Label;
         var regular=new XFont("CentCom",10);
         var bold=new XFont("CentCom",11,XFontStyleEx.Bold);
         var title=new XFont("CentCom",20,XFontStyleEx.Bold);
@@ -87,7 +97,7 @@ internal static class ProposalDocument
             canvas=XGraphics.FromPdfPage(page);
             canvas.DrawRectangle(navy,0,0,612,74);
             canvas.DrawString("CENTCOM",title,XBrushes.White,44,46);
-            canvas.DrawString(original==null?"OFFICIAL PROPOSAL":"ELECTRONIC ACCEPTANCE",bold,XBrushes.White,355,44);
+            canvas.DrawString(original==null?(row.JobId==null?"OFFICIAL PROPOSAL":"CHANGE ORDER"):"ELECTRONIC ACCEPTANCE",bold,XBrushes.White,355,44);
             canvas.DrawString($"CentCom    /    {row.Id:D}    /    Estimate version {data.Revision}    /    Page {pdf.PageCount}",small,navy,44,762);
             y=106;
         }
@@ -116,18 +126,33 @@ internal static class ProposalDocument
         Line($"Estimate {data.Estimate}   /   Version {data.Revision}   /   {row.PreparedAt:yyyy-MM-dd} UTC");
         Line("Prepared for "+data.CustomerName,true);
         Line(data.Address);
+        if(row.JobId!=null)
+        {
+            Line($"Job CC-{row.JobId}   /   Change order CO-{row.ChangeNo}",true);
+            Line($"Original contract {row.ContractId:D}");
+            if(row.PreviousId!=row.ContractId)Line($"Previous signed amendment {row.PreviousId:D}");
+        }
         if(original==null)
         {
-            Line("Scope of work",true);
+            Line(row.JobId==null?"Scope of work":"Changes to the scope of work",true);
             Line(data.Scope);
-            Line("Included work and pricing (USD)",true);
+            Line(row.JobId==null?"Included work and pricing (USD)":"Adjustments including applicable tax (USD)",true);
             foreach(var item in data.Items)
                 Line($"{item.Amount.ToString("C2",Us)}    {item.Description}");
             if(y>615)Page();
-            Line($"Subtotal   {data.Subtotal.ToString("C2",Us)}");
-            Line($"Discount   {data.Discount.ToString("C2",Us)}");
-            Line($"Tax ({data.TaxRate:0.####}%)   {data.Tax.ToString("C2",Us)}");
-            Line($"Total    {data.Total.ToString("C2",Us)} USD",true);
+            if(row.JobId!=null)
+            {
+                Line($"Previous contract value    {row.PriorTotal!.Value.ToString("C2",Us)}");
+                Line($"Net adjustment    {row.Adjustment!.Value.ToString("C2",Us)}");
+                Line($"Revised contract value    {data.Total.ToString("C2",Us)} USD",true);
+            }
+            else
+            {
+                Line($"Subtotal   {data.Subtotal.ToString("C2",Us)}");
+                Line($"Discount   {data.Discount.ToString("C2",Us)}");
+                Line($"Tax ({data.TaxRate:0.####}%)   {data.Tax.ToString("C2",Us)}");
+                Line($"Total    {data.Total.ToString("C2",Us)} USD",true);
+            }
             Line("Terms and payment arrangements",true);
             Line(data.Terms);
             Line($"Offer expires {row.Expires:yyyy-MM-dd HH:mm} UTC.",true);

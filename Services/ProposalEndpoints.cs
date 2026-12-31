@@ -42,9 +42,9 @@ internal static class ProposalEndpoints
             FOR UPDATE
             """).ToListAsync(ct)).SingleOrDefault();
         if(p==null)return Results.NotFound();
-        if(p.State=="Sent" && !ProposalService.Current(await ProposalService.Latest(db,p.Quote,[p.Operation]),p))
+        if(p.State=="Sent" && !await ChangeOrders.Current(db,p))
             return Results.NotFound();
-        if(action=="view")return Results.Ok(new {p.State,p.Expires,ProposalDocument.Consent,ProposalDocument.Intent});
+        if(action=="view")return Results.Ok(new {p.State,p.Expires,p.Label,p.ChangeNo,Consent=p.ConsentText,Intent=p.IntentText});
         if((action=="original" && p.State=="Sent") || (action=="signed" && p.State=="Signed"))
         {
             var id=action=="original"?p.Original:p.Executed;
@@ -73,25 +73,25 @@ internal static class ProposalEndpoints
             !p.Recipient.Equals(input.Email?.Trim(),StringComparison.OrdinalIgnoreCase))return Results.BadRequest();
         var original=await archive.Read(db,p,p.Original,ct);
         if(input.Digest!=original.Digest)return Results.Conflict();
-        var acceptance=new Acceptance(name,ProposalDocument.Consent,ProposalDocument.Intent,
+        var acceptance=new Acceptance(name,p.ConsentText,p.IntentText,
             "Private email link, matching recipient email and typed signature.",context.TraceIdentifier,
             DateTimeOffset.UtcNow,original.Digest);
         if(await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE centcom_proposals SET "Signature"={JsonSerializer.Serialize(acceptance)},"AcceptedAt"={acceptance.AcceptedUtc},
               "State"='Signing' WHERE "Id"={p.Id} AND "Expires">clock_timestamp()
-              AND NOT EXISTS(SELECT FROM "QuoteVersions" v WHERE v."QuoteCaseId"={p.Quote} AND v."VersionNumber">{p.Details().Revision})
+              AND ("JobId" IS NOT NULL OR (NOT EXISTS(SELECT FROM "QuoteVersions" v WHERE v."QuoteCaseId"={p.Quote} AND v."VersionNumber">{p.Details().Revision})
               AND EXISTS(SELECT FROM "QuoteCases" q WHERE q."Id"={p.Quote} AND q."CustomerId"={p.Customer}
-                AND q."LocalOperationId"={p.Operation} AND q."Status" NOT IN ('Rejected','Cancelled','Revision Requested'))
+                AND q."LocalOperationId"={p.Operation} AND q."Status" NOT IN ('Rejected','Cancelled','Revision Requested'))))
             """,ct)!=1)return Results.Conflict();
         var quote=await db.QuoteCases.FromSqlInterpolated($"""
             SELECT * FROM "QuoteCases" WHERE "Id"={p.Quote} FOR UPDATE
             """).SingleAsync(ct);
-        if(!ProposalService.Current(await ProposalService.Latest(db,p.Quote,[p.Operation]),p))return Results.Conflict();
+        if(!await ChangeOrders.Current(db,p))return Results.Conflict();
         db.QuoteAuditEvents.Add(new QuoteAuditEvent {
-            QuoteCaseId=p.Quote, PreviousStatus=quote.Status, NewStatus=QuoteStatuses.Approved,
-            Explanation=$"Electronic signature recorded for proposal {p.Id:D}, version {p.Details().Revision}."
+            QuoteCaseId=p.Quote, PreviousStatus=quote.Status, NewStatus=p.JobId==null?QuoteStatuses.Approved:quote.Status,
+            Explanation=$"Electronic signature recorded for {p.Label} {p.Id:D}, version {p.Details().Revision}."
         });
-        quote.Status=QuoteStatuses.Approved;
+        if(p.JobId==null)quote.Status=QuoteStatuses.Approved;
         quote.UpdatedAt=acceptance.AcceptedUtc;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -103,7 +103,7 @@ internal static class ProposalEndpoints
         <!doctype html><html lang="en"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Review proposal | CentCom</title>
-        <link rel="stylesheet" href="/proposal.css"><script src="/proposal.js" defer></script></head>
+        <link rel="stylesheet" href="/proposal.css"><script src="/proposal.js?v=2" defer></script></head>
         <body><main><header>CENTCOM</header><h1>Review your proposal</h1>
         <p id="status" role="status">Opening secure invitation…</p>
         <a hidden id="save">Download proposal PDF</a>
@@ -111,7 +111,7 @@ internal static class ProposalEndpoints
         <form hidden><h2>Electronic signature</h2>
         <p>Read all pages before signing. To keep a copy, use the PDF download above. You need a PDF reader and storage for the file.</p>
         <label>Full legal name<input type="text" required autocomplete="name" minlength="2" maxlength="120" id="name"></label>
-        <label>Email address that received this proposal<input type="email" required autocomplete="email" maxlength="254" id="email"></label>
+        <label>Email address that received the invitation<input type="email" required autocomplete="email" maxlength="254" id="email"></label>
         <label><input type="checkbox" required id="consent"><span id="consentText"></span></label>
         <label><input type="checkbox" required id="intent"><span id="intentText"></span></label>
         <p role="alert" id="error"></p><button>Sign and accept proposal</button>

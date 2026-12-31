@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CharleyCompany.Dashboard.Web.Services;
 
 internal sealed record JobOrigin(long Id,int Quote,int Operation,long Customer,Guid Proposal,DateTimeOffset Created,
-    DateTimeOffset Accepted,string Snapshot,Guid Original,Guid Executed,Guid Evidence)
+    DateTimeOffset Accepted,string Snapshot,Guid Original,Guid Executed,Guid Evidence,decimal RevisedTotal)
 {
     internal ProposalSnapshot Contract => JsonSerializer.Deserialize<ProposalSnapshot>(Snapshot)!;
 }
@@ -20,8 +20,9 @@ internal sealed class CentComJobs(IDbContextFactory<ApplicationDbContext> factor
         var query=db.Database.SqlQuery<JobOrigin>($"""
             SELECT j.id AS "Id",j.quote AS "Quote",j.op AS "Operation",j.customer AS "Customer",
                 j.proposal AS "Proposal",j.created AS "Created",p."AcceptedAt" AS "Accepted",
-                p."Snapshot",p."Original",p."Executed",p."Evidence"
+                p."Snapshot",p."Original",p."Executed",p."Evidence",c.current_total AS "RevisedTotal"
             FROM centcom_jobs j JOIN centcom_proposals p ON p."Id"=j.proposal
+            JOIN centcom_contracts c ON c.id=j.id
             JOIN centcom_job_sources s ON s.id=j.id AND s.kind='quote'
             WHERE j.op=ANY({ops})
             """);
@@ -35,7 +36,7 @@ internal sealed class CentComJobs(IDbContextFactory<ApplicationDbContext> factor
         var ops=await files.Operations(user,default);
         var actor=user.FindFirstValue(ClaimTypes.NameIdentifier);
         await using var db=await factory.CreateDbContextAsync();
-        var p=await ProposalArchive.Rows(db).SingleOrDefaultAsync(x=>x.Id==proposal &&
+        var p=await ProposalArchive.Rows(db).SingleOrDefaultAsync(x=>x.JobId==null && x.Id==proposal &&
             ops.Contains(x.Operation) && x.State=="Signed" && x.AcceptedAt!=null);
         if(p==null)throw new ProposalError("A completed, accessible signature is required.");
         var existing=await db.Database.SqlQuery<long>($"""

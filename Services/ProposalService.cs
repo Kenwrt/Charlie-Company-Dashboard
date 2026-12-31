@@ -50,7 +50,7 @@ internal sealed class ProposalService(IDbContextFactory<ApplicationDbContext> fa
         await using var db=await factory.CreateDbContextAsync();
         var v=await Latest(db,quote,await files.Operations(user,default));
         if(v==null)return new(null,[]);
-        return new(v,await ProposalArchive.Rows(db).Where(p=>p.Quote==quote && p.Operation==v.QuoteCase.LocalOperationId &&
+        return new(v,await ProposalArchive.Rows(db).Where(p=>p.JobId==null && p.Quote==quote && p.Operation==v.QuoteCase.LocalOperationId &&
             p.Customer==v.QuoteCase.CustomerId).OrderByDescending(p=>p.PreparedAt).ToListAsync());
     }
 
@@ -100,7 +100,7 @@ internal sealed class ProposalService(IDbContextFactory<ApplicationDbContext> fa
         var actor=user.FindFirstValue(ClaimTypes.NameIdentifier);
         await using var db=await factory.CreateDbContextAsync();
         var p=await ProposalArchive.Rows(db).SingleOrDefaultAsync(x=>x.Id==id && ops.Contains(x.Operation));
-        if(p==null || p.State!="Ready" || !Current(await Latest(db,p.Quote,[p.Operation]),p))
+        if(p==null || p.State!="Ready" || !await ChangeOrders.Current(db,p))
             throw new ProposalError("This proposal is unavailable or out of date.");
         var original=await archive.Read(db,p,p.Original,default);
         var secret=RandomNumberGenerator.GetBytes(32);
@@ -121,9 +121,9 @@ internal sealed class ProposalService(IDbContextFactory<ApplicationDbContext> fa
             request.Content=JsonContent.Create(new {
                 from=new MailAddress(settings.FromAddress,settings.FromName).ToString(),
                 to=new[]{p.Recipient},reply_to=string.IsNullOrWhiteSpace(settings.ReplyToAddress)?settings.FromAddress:settings.ReplyToAddress,
-                subject="Your CentCom proposal for review and signature",
-                text=$"Please review the attached proposal from {p.Details().Company}. To review and sign by {p.Expires:yyyy-MM-dd HH:mm} UTC, open this private link:\n\n{url}\n\nDo not forward this email. The link also provides your signed copy for 30 days after signing. Reply with questions or to request a paper copy.",
-                attachments=new[]{new {filename="CentCom-proposal.pdf",content=Convert.ToBase64String(original.Bytes)}}
+                subject=$"Your CentCom {p.Label} for review and signature",
+                text=$"Please review the attached {p.Label} from {p.Details().Company}. To review and sign by {p.Expires:yyyy-MM-dd HH:mm} UTC, open this private link:\n\n{url}\n\nDo not forward this email. The link also provides your signed copy for 30 days after signing. Reply with questions or to request a paper copy.",
+                attachments=new[]{new {filename=p.JobId==null?"CentCom-proposal.pdf":$"CC-{p.JobId}-CO-{p.ChangeNo}.pdf",content=Convert.ToBase64String(original.Bytes)}}
             });
             using var response=await client.SendAsync(request);
             if(response.IsSuccessStatusCode)

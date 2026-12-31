@@ -23,14 +23,22 @@
                 return;
             }
             const signed = view.state === "Signed";
+            if (view.changeNo) {
+                document.title = "CentCom | " + view.label;
+                el("h1").textContent = "Review " + view.label;
+                frame.title = view.label;
+                el("button").textContent = "Sign and accept change order";
+            }
             const file = await request(signed ? "signed" : "original");
             digest = file.headers.get("X-Proposal-Digest");
             download.href = frame.src = URL.createObjectURL(await file.blob());
-            download.download = signed ? "CentCom-signed.pdf" : "CentCom-proposal.pdf";
-            download.textContent = signed ? "Download signed PDF" : "Download proposal PDF";
+            download.download = view.changeNo
+                ? "CentCom-CO-" + view.changeNo + (signed ? "-signed.pdf" : ".pdf")
+                : signed ? "CentCom-signed.pdf" : "CentCom-proposal.pdf";
+            download.textContent = signed ? "Download signed PDF" : "Download " + view.label + " PDF";
             frame.hidden = download.hidden = false;
             if (signed) {
-                el("h1").textContent = "Proposal signed";
+                el("h1").textContent = view.changeNo ? "Signed " + view.label : "Proposal signed";
                 status.textContent = "Save your signed copy. Your invitation works for 30 days from signing.";
                 return;
             }
@@ -39,7 +47,7 @@
             el("#intentText").textContent = view.intent;
             form.hidden = false;
         } catch {
-            status.textContent = "Unable to open this proposal. Reopen the original invitation or contact the sender for assistance.";
+            status.textContent = "Unable to open this document. Reopen the original invitation or contact the sender for assistance.";
         }
     }
     form.onsubmit = async event => {
