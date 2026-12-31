@@ -1,0 +1,176 @@
+@page "/operations-ledger"
+@attribute [Authorize(Roles=ApplicationRoles.Administrator)]
+@attribute [Authorize(Policy=ApplicationRoles.FinanceDashboardPolicy)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@inject OperationsLedgerService Service
+@inject AuthenticationStateProvider Auth
+@inject ILogger<OperationsLedger> Log
+
+<PageTitle>Reports and reconciliation</PageTitle>
+<div class="container py-4">
+    <h1>Reports and reconciliation</h1>
+    @if(message!=null){<p class="alert alert-info" role="status">@message</p>}
+    <fieldset disabled="@busy">
+        <div class="d-flex gap-2 flex-wrap align-items-end mb-3">
+            <label>Operation<select class="form-select" @bind="op" @bind:after="Clear">
+                @foreach(var o in operations){<option value="@o.Id">@o.EffectiveDisplayName</option>}
+            </select></label>
+            <label>From<input class="form-control" type="date" @bind="start" @bind:after="Clear" /></label>
+            <label>Through<input class="form-control" type="date" @bind="end" @bind:after="Clear" /></label>
+            <button class="btn btn-primary" @onclick="Refresh">Run report</button>
+            <a href="/finance">Finance dashboard</a>
+        </div>
+        @if(report is {} s)
+        {
+            var balances=s.Entries.Where(e=>e.Balance!=null && e.Balance!=0).ToList();
+            var cost=s.Sum("Labor")+s.Sum("Direct")+s.Sum("Bill")-s.Sum("Credit");
+            <h2 class="h4">@s.Operation.EffectiveDisplayName · @s.Start to @s.End</h2>
+            <div class="row g-2 mb-3">
+                @foreach(var item in new[]{("CentCom invoiced",s.Sum("Invoice")),("Receipts",s.Sum("Receipt")),("Recorded costs",cost),("Planned cash uses",s.Sum("Planned"))})
+                {
+                    <div class="col-sm-6 col-lg-3"><div class="card card-body">@item.Item1<strong class="fs-5">@Money(item.Item2)</strong></div></div>
+                }
+            </div>
+            <p>Costs include vendor bills less credits, direct expenses without a bill and approved labor. Allocations, scheduled cash uses and HCP balances are separate. Figures follow transaction dates and current void status.</p>
+            <p>HCP estimates dated in period · @s.Converted of @s.Estimates linked to jobs
+                @(s.Estimates==0?"":$"({(decimal)s.Converted/s.Estimates:P1})")</p>
+            <details open class="card card-body mb-3">
+                <summary>Monthly activity</summary>
+                <div class="table-responsive"><table class="table">
+                    <thead><tr><th>Month</th><th>Invoiced</th><th>Received</th><th>Bills</th><th>Credits</th><th>Direct</th><th>Labor</th><th>Planned</th></tr></thead>
+                    <tbody>
+                        @foreach(var group in s.Period.GroupBy(x=>x.Day.ToString("yyyy-MM")))
+                        {
+                            <tr><th>@group.Key</th>
+                            @foreach(var type in new[]{"Invoice","Receipt","Bill","Credit","Direct","Labor","Planned"})
+                            {<td>@Money(group.Where(x=>x.Category==type).Sum(x=>x.Amount))</td>}
+                            </tr>
+                        }
+                    </tbody>
+                </table></div>
+                <p>Approved @Hours(s.Period.Where(x=>x.Category=="Labor")) hours · Pending @Hours(s.Period.Where(x=>x.Category=="Pending")) hours</p>
+            </details>
+            <details class="card card-body mb-3">
+                <summary>Customers, vendors, materials and labor for this period</summary>
+                @foreach(var group in s.Period.Where(x=>x.Category is "Receipt" or "Invoice").GroupBy(x=>x.Customer))
+                {
+                    <div><a href="@($"/files/{group.Key}/customer/{group.Key}")">Customer #@group.Key</a>
+                        · Invoiced @Money(group.Where(x=>x.Category=="Invoice").Sum(x=>x.Amount))
+                        · Received @Money(group.Where(x=>x.Category=="Receipt").Sum(x=>x.Amount))</div>
+                }
+                @foreach(var group in s.Period.Where(x=>x.Category is "Bill" or "Credit" or "Labor" or "Direct" or "Allocation").GroupBy(x=>new{x.Category,x.Label}))
+                {
+                    <div>@group.Key.Category · @group.Key.Label · @Money(group.Sum(x=>x.Amount))
+                        @if(group.Key.Category=="Labor"){<span> · @Hours(group) hours</span>}
+                    </div>
+                }
+            </details>
+            <details class="card card-body mb-3">
+                <summary>Current open balances across all periods</summary>
+                <p>CentCom receivables @Money(balances.Where(e=>e.Category=="Invoice").Sum(e=>e.Balance??0))
+                    · Vendor bills @Money(balances.Where(e=>e.Category=="Bill").Sum(e=>e.Balance??0))
+                    · Available credit @Money(balances.Where(e=>e.Category=="Credit").Sum(e=>e.Balance??0))
+                    · HCP outstanding @Money(s.Jobs.Sum(j=>j.ProviderDue??0))</p>
+                @foreach(var e in balances.OrderBy(e=>e.Due))
+                {
+                    <div><a href="@e.Link(op)">@e.Key</a> · @e.Label · @Money(e.Balance??0)
+                        @if(e.Due is {} due){<span> · Due @due @(due<s.Today?$" · {s.Today.DayNumber-due.DayNumber} days late":"")</span>}
+                    </div>
+                }
+            </details>
+            <details class="card card-body mb-3">
+                <summary>Job costs and contract value · lifetime by source</summary>
+                <p>Value less recorded costs excludes unrecorded labor and overhead. Linked HCP and CentCom jobs appear individually.</p>
+                <input class="form-control" placeholder="Filter by job or customer" aria-label="Filter by job or customer" @bind="search" @bind:event="oninput" @bind:after="ResetJobs" />
+                @{var filtered=s.Jobs.Where(j=>j.Name.Contains(search,StringComparison.OrdinalIgnoreCase)).ToList();}
+                <div class="my-2">@filtered.Count jobs · Page @(jobPage+1)
+                    @if(jobPage>0){<button class="btn btn-link" @onclick="()=>jobPage--">Previous</button>}
+                    @if((jobPage+1)*50<filtered.Count){<button class="btn btn-link" @onclick="()=>jobPage++">Next</button>}
+                </div>
+                <div class="table-responsive" style="max-height:26rem"><table class="table">
+                    <thead><tr><th>Job</th><th>Value</th><th>Labor</th><th>Direct</th><th>Value less costs</th><th>HCP due</th></tr></thead>
+                    <tbody>
+                    @foreach(var j in filtered.Skip(jobPage*50).Take(50))
+                    {
+                        <tr><td><a href="@($"/job-time/{j.Kind}/{j.Id}#costs")">@j.Name</a> · <a href="@($"/files/{j.Customer}/{j.Kind}/{j.Id}")">Files</a></td>
+                            <td>@Money(j.Value)</td><td>@Money(j.Labor)</td><td>@Money(j.Direct)</td>
+                            <td>@Money(j.Value-j.Labor-j.Direct)</td><td>@(j.ProviderDue.HasValue?Money(j.ProviderDue.Value):"")</td></tr>
+                    }
+                    </tbody>
+                </table></div>
+            </details>
+            <details class="card card-body mb-3">
+                <summary>Period transactions and supporting records</summary>
+                @foreach(var e in s.Period)
+                {<div>@e.Day · <a href="@e.Link(op)">@e.Key</a> · @e.Label · @Money(e.Amount) @(e.Posted?"":" · Detail only")</div>}
+            </details>
+            <section class="card card-body">
+                <h2 class="h4">Accounting reconciliation</h2>
+                <a href="@($"/operations-ledger/{op}/{start:yyyy-MM-dd}/{end:yyyy-MM-dd}.csv")" data-enhance-nav="false">Download period ledger CSV</a>
+                <p>Compare an accounting export using the same four columns, references, dates and unsigned bill and credit amounts. Include all period invoices, receipts, bills, credits, direct expenses and approved labor. Use signed amounts for corrections. This records discrepancies without changing transactions.</p>
+                <label>Comparison CSV (2 MB maximum)<InputFile class="form-control" accept=".csv" OnChange="Compare" /></label>
+                <p>Choosing a file records the comparison. The ten most recent reviews for this period appear below.</p>
+                @foreach(var r in s.Reviews)
+                {
+                    var gaps=System.Text.Json.JsonSerializer.Deserialize<LedgerGap[]>(r.Exceptions)!;
+                    <details class="mt-2">
+                        <summary>@r.Recorded.UtcDateTime UTC · @r.Matched matched · @gaps.Length differences @(r.Digest==OperationsLedgerService.Hash(s.Csv())?"":" · Ledger has changed")</summary>
+                        @foreach(var g in gaps)
+                        {<div>@g.Key · CentCom @g.LocalDate @(g.LocalAmount is decimal l?Money(l):"missing") · External @g.ExternalDate @(g.ExternalAmount is decimal x?Money(x):"missing")</div>}
+                    </details>
+                }
+            </section>
+        }
+    </fieldset>
+</div>
+
+@code {
+    LocalOperation[] operations=[];
+    Statement? report;
+    int op,jobPage;
+    void ResetJobs()=>jobPage=0;
+    DateOnly start,end;
+    bool busy;
+    string? message;
+    string search="";
+    static string Money(decimal amount)=>amount.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+    static string Hours(IEnumerable<LedgerEntry> entries)=>(entries.Sum(x=>(long)x.Minutes)/60m).ToString("N2");
+    void Clear(){report=null;message=null;search="";ResetJobs();}
+    protected override Task OnInitializedAsync()=>Load(null);
+    Task Refresh()=>Load(null);
+    Task Compare(InputFileChangeEventArgs e)=>Load(e.File);
+    async Task Load(IBrowserFile? file)
+    {
+        if(busy)return;
+        busy=true;message=null;
+        try
+        {
+            var u=(await Auth.GetAuthenticationStateAsync()).User;
+            operations=await Service.Allowed(u);
+            if(operations.Length==0)throw new UnauthorizedAccessException();
+            if(op==0)
+            {
+                op=operations[0].Id;
+                end=JobTimeService.Day(DateTimeOffset.UtcNow,TimeZoneInfo.FindSystemTimeZoneById(operations[0].TimeZone));
+                start=new DateOnly(end.Year,end.Month,1);
+            }
+            if(file!=null && report!=null)
+            {
+                if(file.Size>2000000 || !file.Name.EndsWith(".csv",StringComparison.OrdinalIgnoreCase))
+                    throw new WorkforceError("Select a CSV file under 2 MB.");
+                using var reader=new StreamReader(file.OpenReadStream(2000000));
+                await Service.Reconcile(u,report,await reader.ReadToEndAsync());
+                message="Comparison recorded.";
+            }
+            report=await Service.Read(u,op,start,end);
+        }
+        catch(WorkforceError e){message=e.Message;}
+        catch(Exception e)
+        {
+            Log.LogError("Ledger unavailable ({Type})",e.GetType().Name);
+            report=null;message="Report unavailable. Review access and reload.";
+        }
+        finally{busy=false;}
+    }
+}

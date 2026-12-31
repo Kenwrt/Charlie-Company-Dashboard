@@ -1,0 +1,76 @@
+@page "/workforce/{Id:long}/employment"
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@attribute [Authorize(Roles=ApplicationRoles.Administrator)]
+@inject EngagementService Service
+@inject AuthenticationStateProvider Auth
+
+<PageTitle>Employment and login</PageTitle>
+<div class="container py-4" style="max-width:780px">
+    <a href="@($"/workforce/{Id}")">Worker profile and private documents</a>
+    <h1>Employment and login</h1>
+    @if(message!=null){<p role="status" class="alert alert-info">@message</p>}
+    @if(record is {} r)
+    {
+        <h2 class="h4">@r.Worker.Name · @r.Worker.Kind</h2>
+        <p>Linking a login identifies the worker in this operation. Roles, sign-in access and hourly job costing stay independent.</p>
+        <fieldset class="card card-body gap-3" disabled="@busy">
+            <label>Dashboard login
+                <select class="form-select" @bind="account">
+                    <option value="">No login linked</option>
+                    @if(r.Current.Account!=null && !r.Accounts.Any(a=>a.Id==r.Current.Account))
+                    {<option value="@r.Current.Account">Previously linked account outside operation</option>}
+                    @foreach(var a in r.Accounts){<option value="@a.Id">@a.Name</option>}
+                </select>
+            </label>
+            <label>Position or office<input class="form-control" maxlength="100" @bind="title" /></label>
+            <label>Pay basis<select class="form-select" @bind="basis">
+                @foreach(var b in EngagementService.Bases){<option>@b</option>}
+            </select></label>
+            <label>@(basis=="Salary"?"Annual salary":basis=="Hourly"?"Hourly pay":"Agreed amount") (USD, optional)
+                <input class="form-control" type="number" min="0.01" step="0.01" @bind="amount" />
+            </label>
+            <label>Payroll system reference (optional, omit SSN and EIN)
+                <input class="form-control" maxlength="60" @bind="payroll" />
+            </label>
+            <button class="btn btn-primary" @onclick="Save">Save employment details</button>
+        </fieldset>
+        <p class="mt-3">@(r.HasTaxFile?"Tax document on file. Review its type and signature.":"No tax document on file.")
+            <a href="@($"/workforce/{Id}")">Manage private tax forms</a>
+        </p>
+    }
+</div>
+@code {
+    [Parameter] public long Id {get;set;}
+    Employment? record;
+    bool busy;
+    string? message,account;
+    string title="",basis="",payroll="";
+    decimal? amount;
+    protected override Task OnParametersSetAsync()=>Run(false);
+    Task Save()=>Run(true);
+    async Task Run(bool save)
+    {
+        var id=Id;
+        busy=true;message=null;
+        var prior=record;
+        if(!save)record=null;
+        try
+        {
+            var u=(await Auth.GetAuthenticationStateAsync()).User;
+            if(id!=Id)return;
+            if(save && prior!=null && prior.Worker.Id==id)
+                await Service.Save(u,prior.Worker,prior.Current.Id,account,title,basis,amount,payroll);
+            var fresh=await Service.Read(u,id);
+            if(id!=Id)return;
+            record=fresh;
+            var r=fresh.Current;
+            title=r.Title;account=r.Account;basis=r.Basis;payroll=r.Payroll??"";
+            amount=r.Compensation==null?null:decimal.Parse(r.Compensation,System.Globalization.CultureInfo.InvariantCulture);
+            if(save)message="Saved. Access permissions are unchanged.";
+        }
+        catch(WorkforceError e){message=e.Message;}
+        catch{record=null;message="Employment details unavailable. Reload to review.";}
+        finally{busy=false;}
+    }
+}

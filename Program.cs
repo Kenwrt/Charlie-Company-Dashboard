@@ -82,6 +82,8 @@ try
     builder.Services.AddScoped<JobTimeService>();
     builder.Services.AddScoped<JobBillingService>();
     builder.Services.AddScoped<CustomerMessageService>();
+    builder.Services.AddScoped<EngagementService>();
+    builder.Services.AddScoped<OperationsLedgerService>();
     builder.Services.AddScoped<WorkerVault>();
     builder.Services.AddHttpClient("CentComProposals",client=>{
         client.BaseAddress=new Uri("https://api.resend.com/");
@@ -310,6 +312,17 @@ try
     app.MapRecordFiles();
     app.MapWorkforce();
     app.MapProposals();
+    app.MapGet("/operations-ledger/{op:int}/{start}/{end}.csv",async (int op,DateOnly start,DateOnly end,
+        HttpContext context,OperationsLedgerService service)=>{
+        context.Response.Headers.CacheControl="private, no-store";
+        try
+        {
+            var statement=await service.Read(context.User,op,start,end);
+            return Results.File(System.Text.Encoding.UTF8.GetBytes(statement.Csv()),"text/csv",$"CentCom-{op}-{start:yyyyMMdd}-{end:yyyyMMdd}.csv");
+        }
+        catch(UnauthorizedAccessException){return Results.NotFound();}
+        catch(WorkforceError){return Results.BadRequest();}
+    }).RequireAuthorization(p=>p.RequireRole(ApplicationRoles.Administrator));
     app.MapGet("/billing-files/{id:long}",async (long id,HttpContext context,JobBillingService billing,CancellationToken ct)=>{
         context.Response.Headers.CacheControl="private, no-store";
         try
