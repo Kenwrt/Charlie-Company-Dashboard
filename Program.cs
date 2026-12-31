@@ -80,6 +80,7 @@ try
     builder.Services.AddScoped<WorkforceService>();
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddScoped<JobTimeService>();
+    builder.Services.AddScoped<JobBillingService>();
     builder.Services.AddScoped<WorkerVault>();
     builder.Services.AddHttpClient("CentComProposals",client=>{
         client.BaseAddress=new Uri("https://api.resend.com/");
@@ -308,6 +309,15 @@ try
     app.MapRecordFiles();
     app.MapWorkforce();
     app.MapProposals();
+    app.MapGet("/billing-files/{id:long}",async (long id,HttpContext context,JobBillingService billing,CancellationToken ct)=>{
+        context.Response.Headers.CacheControl="private, no-store";
+        try
+        {
+            var stream=await billing.Download(context.User,id,ct);
+            return Results.File(stream,"application/pdf",$"CC-INV-{id}.pdf");
+        }
+        catch(UnauthorizedAccessException){return Results.NotFound();}
+    }).RequireAuthorization(policy=>policy.RequireRole(ApplicationRoles.Administrator));
     app.MapRazorComponents<App>()
         .AddInteractiveServerRenderMode();
 

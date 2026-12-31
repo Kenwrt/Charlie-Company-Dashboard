@@ -69,7 +69,8 @@ internal static class ProposalDocument
     internal const string Intent="I have read and agree to the complete proposal, including the scope, price and terms. I am authorized to sign and intend my typed name to be my electronic signature.";
     internal static string Hash(byte[] data)=>Convert.ToHexString(SHA256.HashData(data));
     private static readonly CultureInfo Us=CultureInfo.GetCultureInfo("en-US");
-    static ProposalDocument() => GlobalFontSettings.FontResolver ??= new ProposalFonts();
+    static ProposalDocument() => ConfigureFonts();
+    internal static void ConfigureFonts() => GlobalFontSettings.FontResolver ??= new ProposalFonts();
 
     internal static byte[] Render(ProposalRow row,byte[]? original=null)
     {

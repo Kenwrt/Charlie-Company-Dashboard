@@ -1,0 +1,249 @@
+@page "/billing"
+@page "/billing/{Operation:int}/{Kind}/{Id:long}"
+@attribute [Authorize(Roles=ApplicationRoles.Administrator)]
+@using CharleyCompany.Dashboard.Web.Data
+@using CharleyCompany.Dashboard.Web.Services
+@using System.Security.Claims
+@inject JobBillingService Service
+@inject JobTimeService TimeService
+@inject WorkforceService Staff
+@inject AuthenticationStateProvider Auth
+@inject ILogger<JobBilling> Log
+
+<PageTitle>Job billing</PageTitle>
+<div class="container py-4">
+    <h1>Job billing</h1>
+    @if(message!=null){<p role="status" class="alert alert-info">@message</p>}
+    @if(book is { } b)
+    {
+        <fieldset disabled="@busy">
+            <div class="d-flex gap-3 align-items-center flex-wrap mb-3">
+                @if(job==null)
+                {
+                    <label>Operation
+                        <select class="form-select" @bind="selected" @bind:after="Refresh">
+                            @foreach(var op in operations){<option value="@op.Id">@op.EffectiveDisplayName</option>}
+                        </select>
+                    </label>
+                }
+                else
+                {
+                    <a href="/billing">All jobs</a>
+                    <span>@b.Operation.EffectiveDisplayName</span>
+                    <a href="@($"/job-time/{Kind}/{Id}#costs")">Review or correct actual costs</a>
+                }
+                <a href="/admin/vendors">Vendor bills</a>
+                <button class="btn btn-outline-secondary" @onclick="Refresh">Refresh</button>
+            </div>
+            @if(job==null)
+            {
+                <div class="row g-3 mb-4">
+                    <div class="col-sm"><div class="card card-body">Unallocated vendor costs<strong>@Usd(b.Bills.Sum(x=>x.Total-x.Used))</strong></div></div>
+                    <div class="col-sm"><div class="card card-body">CentCom receivables<strong>@Usd(b.Invoices.Sum(x=>x.Balance))</strong></div></div>
+                    <div class="col-sm"><div class="card card-body">Past due<strong>@Usd(b.Invoices.Where(x=>x.Due<b.Today).Sum(x=>x.Balance))</strong></div></div>
+                </div>
+                <details class="mb-3">
+                    <summary>Vendor allocations by bill</summary>
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead><tr><th>Vendor / bill</th><th>Total</th><th>Available</th><th>Job history</th></tr></thead>
+                            <tbody>
+                                @foreach(var bill in b.Bills)
+                                {
+                                    <tr><td>@bill.Vendor · @bill.Number · @bill.Day</td><td>@Usd(bill.Total)</td><td>@Usd(bill.Total-bill.Used)</td>
+                                        <td>
+                                            @foreach(var split in b.Splits.Where(x=>x.Bill==bill.Id))
+                                            {
+                                                var target=b.Jobs.SingleOrDefault(j=>j.Kind==split.Kind && j.Target==split.Job);
+                                                <div><a href="@($"/billing/{selected}/{split.Kind}/{split.Job}")">@target?.Label</a> · @Usd(split.Amount)
+                                                    @if(split.Reason!=null){<span>Voided · @split.Reason</span>}
+                                                </div>
+                                            }
+                                        </td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+                <h2 class="h4">Find a job</h2>
+                <input type="search" class="form-control mb-2" placeholder="Job number or customer" aria-label="Find job" @bind="search" @bind:event="oninput" />
+                <div class="list-group mb-4" style="max-height:18rem;overflow:auto">
+                    @foreach(var j in b.Jobs.Where(x=>x.Label.Contains(search,StringComparison.OrdinalIgnoreCase)))
+                    {
+                        <a class="list-group-item list-group-item-action" href="@($"/billing/{selected}/{j.Kind}/{j.Target}")">@(j.Kind=="work"?"CentCom":"HCP") · @j.Label</a>
+                    }
+                </div>
+            }
+            else
+            {
+                <h2 class="h4">@job.Label</h2>
+                <section class="card card-body mb-4">
+                    <h3 class="h5">Allocate a vendor bill</h3>
+                    <p>Each allocation adds a direct cost once. Check for manually entered receipts and void duplicates in actual costs first. Vendor payment status stays unchanged.</p>
+                    <label>Bill and amount still available
+                        <select class="form-select mb-3" @bind="billId">
+                            <option value="0">Choose a bill</option>
+                            @foreach(var bill in b.Bills.Where(x=>x.Used<x.Total))
+                            {
+                                <option value="@bill.Id">@bill.Vendor · @bill.Number · @bill.Day · @Usd(bill.Total-bill.Used) of @Usd(bill.Total)</option>
+                            }
+                        </select>
+                    </label>
+                    <div class="d-flex gap-2 flex-wrap align-items-end">
+                        <label>Cost category<select class="form-select" @bind="category">@foreach(var c in JobTimeService.Categories){<option>@c</option>}</select></label>
+                        <label>Amount ($)<input type="number" min="0.01" step="0.01" class="form-control" @bind="allocation" /></label>
+                        <button class="btn btn-primary" disabled="@(billId==0)" @onclick="Allocate">Allocate to job</button>
+                    </div>
+                    @foreach(var e in costs)
+                    {
+                        <div class="mt-2">@e.Day · @e.Reference · @e.Category · @Usd(e.Amount) @(e.Void?" · Voided · "+e.Reason:"")</div>
+                    }
+                </section>
+                @if(b.ProviderBalance!=null || b.Contract?.Linked==true)
+                {
+                    <p class="alert alert-info">Invoicing is managed in <a href="/hcp/invoices">Housecall Pro</a>.
+                        @if(b.ProviderBalance!=null){<span>Last synced outstanding balance @Usd(b.ProviderBalance.Value).</span>}
+                    </p>
+                }
+                else if(b.Contract is {} contract)
+                {
+                    var client=System.Text.Json.JsonSerializer.Deserialize<ProposalSnapshot>(contract.Snapshot)!;
+                    <section class="card card-body mb-4">
+                        <h3 class="h5">New customer invoice</h3>
+                        <p>@client.CustomerName · @client.Address</p>
+                        <p>Signed value @Usd(contract.Total) · Drafted or invoiced @Usd(b.Reserved) · Available @Usd(contract.Total-b.Reserved)</p>
+                        <div class="d-flex gap-2 align-items-end flex-wrap">
+                            <label class="flex-grow-1">Milestone or work billed<input class="form-control" maxlength="200" @bind="description" /></label>
+                            <label>Amount ($)<input class="form-control" type="number" min="0.01" step="0.01" @bind="charge" /></label>
+                            <label>Due date<input class="form-control" type="date" @bind="due" /></label>
+                            <button class="btn btn-primary" @onclick="Draft">Create draft</button>
+                        </div>
+                        <small class="mt-2">Use one draft per installment. Issuing creates a private PDF. Deliver it separately and record delivery below. No automatic email or charge.</small>
+                    </section>
+                }
+            }
+            @if(job==null || b.Contract!=null)
+            {
+                <h2 class="h4">CentCom invoices</h2>
+                @if(b.Invoices.Count==0){<p>No invoices yet.</p>}
+                @foreach(var i in b.Invoices)
+                {
+                    <section class="card card-body mb-2">
+                        <div class="d-flex flex-wrap gap-3">
+                            <strong>CC-INV-@i.Id · @i.Status</strong>
+                            <a href="@($"/billing/{selected}/work/{i.Work}")">Job CC-@i.Work</a>
+                            <span>@i.Description · @Usd(i.Amount) · Due @i.Due</span>
+                            @if(i.Issued!=null)
+                            {
+                                <span>Issued @i.Issued · Balance @Usd(i.Balance)</span>
+                                <a href="@($"/billing-files/{i.Id}")" data-enhance-nav="false">Original PDF</a>
+                                @if(i.Balance>0 && i.Due<b.Today){<strong class="text-danger">Past due</strong>}
+                            }
+                        </div>
+                        @if(i.Delivered!=null){<div>Delivered @i.Delivered by @i.Method</div>}
+                        @if(i.Reason!=null){<div>Voided · @i.Reason</div>}
+                        @if(job!=null)
+                        {
+                            @foreach(var r in b.Receipts.Where(r=>r.Invoice==i.Id))
+                            {
+                                <div>@r.Received · @r.Reference · @Usd(r.Amount)
+                                    @if(r.Reason!=null){<span>Reversed · @r.Reason</span>}
+                                    else {<button class="btn btn-link" @onclick='()=>Start(i,"reverse",r.Id)'>Reverse receipt</button>}
+                                </div>
+                            }
+                            @if(i.Reason==null)
+                            {
+                                <div class="d-flex flex-wrap gap-2 mt-2">
+                                    @if(i.Issued==null && b.Contract?.Linked==false){<button class="btn btn-outline-primary" @onclick='()=>Start(i,"issue")'>Issue invoice</button>}
+                                    @if(i.Issued!=null && i.Delivered==null){<button class="btn btn-outline-primary" @onclick='()=>Start(i,"delivery")'>Record delivery</button>}
+                                    @if(i.Balance>0){<button class="btn btn-outline-primary" @onclick='()=>Start(i,"payment")'>Record payment</button>}
+                                    @if(i.Paid==0){<button class="btn btn-outline-danger" @onclick='()=>Start(i,"void")'>Void</button>}
+                                </div>
+                                @if(active==i.Id)
+                                {
+                                    <div class="d-flex align-items-end flex-wrap gap-2 mt-3">
+                                        @if(action is "delivery" or "payment"){<label>Date<input class="form-control" type="date" @bind="day" /></label>}
+                                        @if(action=="delivery"){<label>Method<select class="form-select" @bind="note">@foreach(var m in JobBillingService.Methods){<option>@m</option>}</select></label>}
+                                        @if(action=="payment")
+                                        {
+                                            <label>Received ($)<input class="form-control" type="number" min="0.01" step="0.01" @bind="payment" /></label>
+                                            <label>Receipt reference (no card or bank details)<input class="form-control" maxlength="100" @bind="note" /></label>
+                                        }
+                                        @if(action is "reverse" or "void"){<label>Reason<input class="form-control" maxlength="240" @bind="note" /></label>}
+                                        <button class="btn btn-primary" @onclick="Confirm">Confirm @action @(receipt>0?$"of receipt #{receipt}":"")</button>
+                                        <button class="btn btn-light" @onclick="()=>active=0">Cancel</button>
+                                    </div>
+                                }
+                            }
+                        }
+                    </section>
+                }
+            }
+        </fieldset>
+    }
+</div>
+
+@code {
+    [Parameter] public int Operation {get;set;}
+    [Parameter] public string? Kind {get;set;}
+    [Parameter] public long Id {get;set;}
+    LocalOperation[] operations=[];
+    BillingBook? book;
+    FileTarget? job;
+    List<DirectCost> costs=[];
+    int selected,billId;
+    long active,receipt;
+    string? message;
+    string category="Materials",description="",note="",action="",search="";
+    decimal? allocation,charge,payment;
+    DateOnly day,due;
+    bool busy;
+    Guid request;
+    static string Usd(decimal value)=>value.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+
+    // Route changes can arrive while the circuit is finishing a save.
+    private readonly SemaphoreSlim gate=new(1);
+    protected override Task OnParametersSetAsync()
+    {
+        selected=Operation;
+        search="";
+        return Refresh();
+    }
+    Task Refresh()=>Run(null);
+    Task Allocate()=>Run(u=>Service.Allocate(u,job!,book!.Bills.Single(b=>b.Id==billId),allocation??0,category));
+    Task Draft()=>Run(u=>Service.Save(u,job!,"draft",amount:charge??0,note:description,date:due,request:request));
+    Task Confirm()=>Run(u=>Service.Save(u,job!,action,active,payment??0,note,day,receipt));
+    void Start(Invoice i,string command,long row=0)
+    {
+        active=i.Id;action=command;receipt=row;day=book!.Today;
+        payment=null;note=command=="delivery"?JobBillingService.Methods[0]:"";
+    }
+    async Task Run(Func<ClaimsPrincipal,Task>? change)
+    {
+        if(busy && change!=null)return;
+        await gate.WaitAsync();
+        busy=true;message=null;
+        try
+        {
+            var user=(await Auth.GetAuthenticationStateAsync()).User;
+            if(change!=null)await change(user);
+            book=null;
+            operations=await Staff.Operations(user);
+            if(selected==0)selected=operations.FirstOrDefault()?.Id??0;
+            job=Kind==null?null:await Service.Resolve(user,selected,Kind,Id);
+            costs=job==null?[]:(await TimeService.Sheet(user,job.Kind,job.Target)).Expenses;
+            book=await Service.Read(user,selected,job);
+            active=0;billId=0;allocation=charge=null;description="";
+            due=book.Today.AddDays(30);request=Guid.NewGuid();
+            if(change!=null)message="Saved.";
+        }
+        catch(WorkforceError ex){message=ex.Message;}
+        catch(UnauthorizedAccessException){book=null;message="Billing access unavailable.";}
+        catch(Exception ex)
+        {
+            Log.LogError("Job billing operation failed ({ErrorType})",ex.GetType().Name);
+            message="Unable to complete billing. Refresh and review the record before retrying.";
+        }
+        finally{busy=false;gate.Release();}
+    }
+}

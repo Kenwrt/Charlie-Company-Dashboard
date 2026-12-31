@@ -21,7 +21,7 @@
                 <label>Work date<input class="form-control" type="date" max="@Iso(s.Today)" @bind="day" @bind:after="Clear" /></label>
                 <button class="btn btn-outline-primary" @onclick="()=>Run(null)">Refresh</button>
                 <a href="#history">All time entries</a>
-                @if(s.Admin){<a href="#costs">Actual job costs</a>}
+                @if(s.Admin){<a href="#costs">Actual job costs</a><a href="@($"/billing/{s.Crew.Job.Operation}/{Kind}/{Id}")">Job billing</a>}
             </div>
             @foreach(var open in s.Rows.Where(t=>t.Open))
             {
